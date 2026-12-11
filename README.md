@@ -2,6 +2,24 @@
 
 This CPU-only Python CLI shrinks a self-contained MJCF scene while preserving a measured failure. It is ready to run on the Apple M5 in the project’s `.venv`.
 
+## See the check live
+
+Run this from the project directory on macOS. The live window updates the gap or overlap at each simulation step and retains the verdict at the end of the run.
+
+```sh
+.venv/bin/mjpython scene_reduce.py watch scenes/gauge-hit.xml --box-geom coupon --other-geom gauge --gap-axis=+y --max-penetration 0.02 --steps 1500 --speed 0.25
+```
+
+Omit `--speed` for real time. Press **Space** to pause or resume and **R** to restart. Drag to orbit and scroll to zoom. The native viewer runs under `mjpython` on macOS. [MuJoCo Python viewer](https://mujoco.readthedocs.io/en/3.1.6/python.html#passive-viewer)
+
+Use manual mode to position the world-aligned boxes and see the geometric check update at the current pose.
+
+```sh
+.venv/bin/mjpython scene_reduce.py watch scenes/gauge-hit.xml --box-geom coupon --other-geom gauge --gap-axis=+y --max-penetration 0.02 --manual
+```
+
+Press **1** to select the orange coupon or **2** to select the purple gauge. The arrow keys move the selection in X and Y in 25 mm increments. **Page Up** and **Page Down** move it along Z. **R** resets both positions. In the gauge scene, pressing **Down** moves the orange coupon toward the gauge.
+
 ## Rail stop
 
 [![Rail stop replay with original, reduced, and control runs](rail-stop.jpg)](rail-stop.mp4)

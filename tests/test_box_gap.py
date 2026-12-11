@@ -1,7 +1,10 @@
 from pathlib import Path
 import unittest
 
-from scene_reduce import BoxGapCheck, evaluate
+import mujoco
+import numpy as np
+
+from scene_reduce import BoxGapCheck, box_gap_reader, evaluate, translate_geometry
 
 
 class BoxGapTest(unittest.TestCase):
@@ -29,3 +32,19 @@ class BoxGapTest(unittest.TestCase):
         self.assertIsNone(run.first_overlap)
         self.assertIsNone(run.first_below)
         self.assertAlmostEqual(run.minimum, 0.050)
+
+    def test_manual_moves_work_for_a_geom_at_its_body_origin(self):
+        model = mujoco.MjModel.from_xml_path(str(self.scenes / "gauge-hit.xml"))
+        data = mujoco.MjData(model)
+        read_gap = box_gap_reader(model, self.check)
+        mujoco.mj_forward(model, data)
+        box, gauge = [model.geom(name).id for _, name in self.check.anchors]
+        starting_positions = model.geom_pos.copy()
+        translate_geometry(model, data, box, np.array([0, -0.40, 0]))
+        self.assertAlmostEqual(read_gap(data), -0.040)
+        translate_geometry(model, data, gauge, np.array([0.20, 0, 0]))
+        self.assertAlmostEqual(read_gap(data), 0.050)
+        model.geom_pos[:] = starting_positions
+        mujoco.mj_resetData(model, data)
+        mujoco.mj_forward(model, data)
+        self.assertAlmostEqual(read_gap(data), 0.360)

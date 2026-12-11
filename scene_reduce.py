@@ -124,9 +124,21 @@ def box_gap_reader(model: mujoco.MjModel, check: BoxGapCheck) -> Callable[[mujoc
     return read_gap
 
 
-def measure(model: mujoco.MjModel, read_value: Callable[[mujoco.MjData], float], check: Check) -> Measurement:
-    data = mujoco.MjData(model)
-    mujoco.mj_forward(model, data)
+def measurement_reader(model: mujoco.MjModel, check: Check) -> Callable[[mujoco.MjData], float]:
+    if isinstance(check, BoxGapCheck):
+        return box_gap_reader(model, check)
+
+    body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, check.body)
+    if body_id <= 0:
+        raise SceneError(f"No body named {check.body!r} in the compiled model.")
+
+    def read_height(data: mujoco.MjData) -> float:
+        return float(data.xpos[body_id, 2])
+
+    return read_height
+
+
+def starting_value(data: mujoco.MjData, read_value: Callable[[mujoco.MjData], float], check: Check) -> float:
     start = read_value(data)
     gap_check = isinstance(check, BoxGapCheck)
     if not math.isfinite(start) or start < (0 if gap_check else check.below):
@@ -134,17 +146,31 @@ def measure(model: mujoco.MjModel, read_value: Callable[[mujoco.MjData], float],
             "The box pair must start with a finite, nonnegative gap." if gap_check else
             "The body's starting height must be finite and at or above the threshold."
         )
+    return start
 
+
+def sample_step(
+    model: mujoco.MjModel, data: mujoco.MjData, read_value: Callable[[mujoco.MjData], float], step: int,
+) -> float:
+    mujoco.mj_step(model, data)
+    # mj_step integrates qpos after computing the Cartesian transforms.
+    mujoco.mj_kinematics(model, data)
+    value = read_value(data)
+    if not math.isfinite(value):
+        raise SceneError(f"Non-finite measurement at step {step}.")
+    return value
+
+
+def measure(model: mujoco.MjModel, read_value: Callable[[mujoco.MjData], float], check: Check) -> Measurement:
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    start = starting_value(data, read_value, check)
+    gap_check = isinstance(check, BoxGapCheck)
     value = minimum = start
     min_step = 0
     first_below = first_overlap = None
     for step in range(1, check.steps + 1):
-        mujoco.mj_step(model, data)
-        # mj_step integrates qpos after computing the Cartesian transforms.
-        mujoco.mj_kinematics(model, data)
-        value = read_value(data)
-        if not math.isfinite(value):
-            raise SceneError(f"Non-finite measurement at step {step}.")
+        value = sample_step(model, data, read_value, step)
         if value < minimum:
             minimum, min_step = value, step
         if gap_check and value < 0 and first_overlap is None:
@@ -160,16 +186,7 @@ def measure(model: mujoco.MjModel, read_value: Callable[[mujoco.MjData], float],
 def evaluate(xml: str, check: Check) -> Result:
     try:
         model = mujoco.MjModel.from_xml_string(xml)
-        if isinstance(check, BoxGapCheck):
-            read_value = box_gap_reader(model, check)
-        else:
-            body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, check.body)
-            if body_id <= 0:
-                raise SceneError(f"No body named {check.body!r} in the compiled model.")
-
-            def read_value(data: mujoco.MjData) -> float:
-                return float(data.xpos[body_id, 2])
-
+        read_value = measurement_reader(model, check)
         runs = [measure(model, read_value, check) for _ in range(check.repeat)]
     except (mujoco.FatalError, ValueError) as error:
         raise SceneError(str(error)) from error
@@ -316,6 +333,138 @@ def run_rail_demo(output_dir: Path, video: bool, ffmpeg: str, verbose: bool) -> 
         render(original, reduced, control, check, output_dir / "rail-stop.mp4", ffmpeg)
 
 
+def translate_geometry(
+    model: mujoco.MjModel, data: mujoco.MjData, geom_id: int, world_delta: np.ndarray,
+) -> None:
+    body_rotation = data.xmat[model.geom_bodyid[geom_id]].reshape(3, 3)
+    # Moving a geom off its body origin invalidates the compiled same-frame shortcut.
+    model.geom_sameframe[geom_id] = 0
+    model.geom_pos[geom_id] += body_rotation.T @ world_delta
+    mujoco.mj_kinematics(model, data)
+
+
+def watch(xml: str, check: Check, speed: float, manual: bool) -> None:
+    from queue import Empty, SimpleQueue
+    from time import monotonic, sleep
+
+    import glfw
+    from mujoco import viewer
+
+    model = mujoco.MjModel.from_xml_string(xml)
+    data = mujoco.MjData(model)
+    read_value = measurement_reader(model, check)
+    mujoco.mj_forward(model, data)
+    step = 0
+    latest = minimum = starting_value(data, read_value, check)
+    paused = failed = touched = False
+    timestep = model.opt.timestep
+    is_gap = isinstance(check, BoxGapCheck)
+    keys = SimpleQueue()
+
+    if manual:
+        geom_names = [name for _, name in check.anchors]
+        geom_ids = [model.geom(name).id for name in geom_names]
+        original_positions = model.geom_pos[geom_ids].copy()
+        selected = 0
+        directions = {
+            glfw.KEY_LEFT: (-1, 0, 0), glfw.KEY_RIGHT: (1, 0, 0),
+            glfw.KEY_DOWN: (0, -1, 0), glfw.KEY_UP: (0, 1, 0),
+            glfw.KEY_PAGE_DOWN: (0, 0, -1), glfw.KEY_PAGE_UP: (0, 0, 1),
+        }
+
+    def readout() -> tuple[str, str]:
+        if is_gap:
+            magnitude = f"{abs(latest) * 1000:.1f} mm"
+            current = f"Overlap {magnitude}" if latest < 0 else f"Clearance {magnitude}"
+            detail = f"Peak {max(0, -minimum) * 1000:.1f} mm | Limit {-check.below * 1000:g} mm"
+        else:
+            current = f"Height {latest:.3f} m"
+            detail = f"Lowest {minimum:.3f} m | Limit {check.below:g} m"
+        return current, detail
+
+    with viewer.launch_passive(model, data, key_callback=keys.put, show_left_ui=False, show_right_ui=False) as live:
+        scene = live.user_scn
+        with live.lock():
+            live.cam.azimuth = 135
+            live.cam.elevation = -29
+            scene.flags[mujoco.mjtRndFlag.mjRND_SHADOW] = 0
+            scene.ngeom = 3
+            size = np.zeros(3)
+            orientation = np.eye(3).ravel()
+            color = np.ones(4, dtype=np.float32)
+            for index in range(scene.ngeom):
+                position = model.stat.center.copy()
+                position[2] += (0.31 - index * 0.055) * model.stat.extent
+                mujoco.mjv_initGeom(
+                    scene.geoms[index], mujoco.mjtGeom.mjGEOM_LABEL, size, position, orientation, color,
+                )
+
+        if manual:
+            print("Manual MuJoCo | 1/2 select | Arrows move in XY | Page Up/Down moves Z | R resets", flush=True)
+        else:
+            print("Live MuJoCo | Space pauses or resumes | R restarts | Close the window to exit", flush=True)
+        started = monotonic()
+        while live.is_running():
+            frame_start = monotonic()
+            with live.lock():
+                while True:
+                    try:
+                        key = keys.get_nowait()
+                    except Empty:
+                        break
+                    if key == glfw.KEY_R:
+                        if manual:
+                            model.geom_pos[geom_ids] = original_positions
+                        mujoco.mj_resetData(model, data)
+                        mujoco.mj_forward(model, data)
+                        step = 0
+                        latest = minimum = starting_value(data, read_value, check)
+                        paused = failed = touched = False
+                        started = frame_start
+                    elif manual:
+                        if key in (glfw.KEY_1, glfw.KEY_2):
+                            selected = key - glfw.KEY_1
+                        elif key in directions:
+                            translate_geometry(model, data, geom_ids[selected], 0.025 * np.array(directions[key]))
+                            latest = read_value(data)
+                            minimum = min(minimum, latest)
+                            current, _ = readout()
+                            print(f"{geom_names[selected]} | {current}", flush=True)
+                    elif key == glfw.KEY_SPACE and step < check.steps:
+                        paused = not paused
+                        started = frame_start - step * timestep / speed
+
+                if not manual and not paused:
+                    target = min(check.steps, int((frame_start - started) * speed / timestep))
+                    while step < target:
+                        step += 1
+                        latest = sample_step(model, data, read_value, step)
+                        minimum = min(minimum, latest)
+                        if is_gap and latest < 0 and not touched:
+                            touched = True
+                            print(f"{data.time:.3f} s | First overlap", flush=True)
+                        if latest < check.below and not failed:
+                            failed = True
+                            print(f"{data.time:.3f} s | Limit crossed", flush=True)
+                        if step == check.steps:
+                            if data.warning.number.any() or not math.isclose(data.time, step * timestep):
+                                raise SceneError("MuJoCo reported a simulation warning or reset the simulation clock.")
+                            _, detail = readout()
+                            print(f"{'FAIL' if failed else 'PASS'} | {detail}", flush=True)
+
+                current, detail = readout()
+                if manual:
+                    scene.geoms[0].label = f"Selected {geom_names[selected]}"
+                    scene.geoms[2].label = f"{'OVER LIMIT' if latest < check.below else 'WITHIN LIMIT'} | {-check.below * 1000:g} mm"
+                else:
+                    outcome = "FAIL" if failed else "PASS" if step == check.steps else "PAUSED" if paused else "RUNNING"
+                    scene.geoms[0].label = f"{outcome} | {step * timestep:.3f} s"
+                    scene.geoms[2].label = detail
+                scene.geoms[1].label = current
+            live.sync()
+            sleep(max(0, 1 / 60 - (monotonic() - frame_start)))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     common = argparse.ArgumentParser(add_help=False)
@@ -327,8 +476,7 @@ def main() -> int:
     common.add_argument("--gap-axis", choices=("+x", "-x", "+y", "-y", "+z", "-z"),
                         help="direction from the reference toward the box at the start (default: +z)")
     common.add_argument("--max-penetration", type=float, help="allowed penetration in meters")
-    common.add_argument("--steps", required=True, type=int, help="number of simulation steps")
-    common.add_argument("--repeat", type=int, default=3, help="fresh simulations per candidate (default: 3)")
+    common.add_argument("--steps", type=int, help="number of simulation steps")
 
     commands = parser.add_subparsers(dest="command", required=True)
     check_parser = commands.add_parser("check", parents=[common], help="measure a scene")
@@ -340,6 +488,12 @@ def main() -> int:
         help="protect a worldbody object by name (repeatable)",
     )
     reduce_parser.add_argument("--verbose", action="store_true", help="show each attempted deletion")
+    for command in (check_parser, reduce_parser):
+        command.add_argument("--repeat", type=int, default=3, help="fresh simulations per candidate (default: 3)")
+    watch_parser = commands.add_parser("watch", parents=[common], help="run the check in the live MuJoCo viewer")
+    watch_parser.add_argument("--speed", type=float, default=1.0, help="simulation speed (default: 1, real time)")
+    watch_parser.add_argument("--manual", action="store_true", help="move the two box geoms by hand with live measurements")
+    watch_parser.set_defaults(repeat=1)
     demo_parser = commands.add_parser("demo", help="reduce and verify the rail-stop fixture")
     demo_parser.add_argument("output_dir", type=Path, help="a fresh directory for the reduced XML and replay")
     demo_parser.add_argument("--video", action="store_true", help="render an MP4 of the original, reduced, and control runs")
@@ -355,8 +509,13 @@ def main() -> int:
             return 2
         return 0
 
-    if args.steps < 1 or args.repeat < 1:
+    manual = args.command == "watch" and args.manual
+    if args.steps is None and manual:
+        args.steps = 1
+    if args.steps is None or args.steps < 1 or args.repeat < 1:
         parser.error("--steps and --repeat must be positive")
+    if args.command == "watch" and (not math.isfinite(args.speed) or args.speed <= 0):
+        parser.error("--speed must be finite and positive")
     if any(value is not None for value in (args.box_geom, args.other_geom, args.gap_axis, args.max_penetration)):
         if args.body is not None or args.below is not None:
             parser.error("choose either the box gap check or the body-height check")
@@ -370,10 +529,19 @@ def main() -> int:
         if not args.body or args.below is None or not math.isfinite(args.below):
             parser.error("give --body and a finite --below, or choose the box gap check")
         check = HeightCheck(args.body, args.below, args.steps, args.repeat)
+        if manual:
+            parser.error("--manual requires the box gap check")
 
     try:
         root = read_scene(args.scene)
-        baseline = evaluate(ET.tostring(root, encoding="unicode"), check)
+        xml = ET.tostring(root, encoding="unicode")
+        if args.command == "watch":
+            try:
+                watch(xml, check, args.speed, manual)
+            except KeyboardInterrupt:
+                pass
+            return 0
+        baseline = evaluate(xml, check)
         print_result(str(args.scene), baseline, check)
         if baseline.outcome == "mixed":
             raise SceneError("The check gave inconsistent outcomes across repetitions.")
@@ -385,7 +553,7 @@ def main() -> int:
             raise SceneError("Choose a different output path to preserve the input scene.")
         save_reduction(root, baseline, args.output, check, args.keep, args.verbose)
         return 0
-    except (SceneError, ET.ParseError, OSError) as error:
+    except (SceneError, ET.ParseError, OSError, mujoco.FatalError, RuntimeError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 2
 
