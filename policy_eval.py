@@ -140,7 +140,7 @@ def save_markdown(output, report):
     lines = [
         f"# {report['task']}", "",
         f"MuJoCo {report['mujoco']} · Seed {report['seed']} · Interference threshold {report['limit_mm']:g} mm", "",
-        "| Policy | Task success | Success within contact limit | Unexpected contact | Peak unexpected depth | Errors |",
+        "| Policy | Task success | Success within contact limit | Episodes with unexpected contact | Peak unexpected depth | Errors |",
         "| --- | ---: | ---: | ---: | ---: | ---: |",
     ]
     for label, row in report["policies"].items():
@@ -149,12 +149,19 @@ def save_markdown(output, report):
             f"| {label} | {row['task_successes']}/{count} | {row['successes_within_contact_limit']}/{count} "
             f"| {row['episodes_with_unexpected_contact']}/{count} | {row['peak_unexpected_mm']:.2f} mm | {row['errors']} |"
         )
-    lines.extend(("", "## Recorded episodes", ""))
+    lines.extend((
+        "", "Success within the contact limit requires finishing the task with every unexpected overlap "
+        "at or below the threshold. Expected contacts are tracked separately.",
+        "", "## Recorded episodes", "",
+    ))
     for row in report["episodes"]:
         if "replay" in row:
             outcome = "task completed" if row["task_success"] else "task incomplete"
             if row["unexpected_contact_frames"]:
-                outcome += f", unexpected contact at {row['first_unexpected_s']:.3f} s"
+                outcome += (
+                    f", first unexpected contact at {row['first_unexpected_s']:.3f} s"
+                    f", peak overlap {row['peak_unexpected_mm']:.2f} mm"
+                )
             lines.append(f"- [{row['policy']} · trial {row['trial']}]({row['replay']}) · {outcome}")
     (output / "report.md").write_text("\n".join(lines) + "\n")
 

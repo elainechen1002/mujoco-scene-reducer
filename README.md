@@ -2,13 +2,44 @@
 
 Evaluate MuJoCo policies on repeatable scenes and replay their failures. SceneSieve measures unexpected contacts, highlights them in the native viewer, and reduces supported failures to smaller scenes. Physics runs on CPU.
 
+## Quick start
+
+Run from the repository root with Python 3.12. The bundled tabletop task compares a policy that drives straight into an obstacle with one that goes around it. Both start from the same seeded pose.
+
 ```sh
-python3.12 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python scene_reduce.py demo rail-demo --verbose
-# rail-demo/rail-reduced.xml, 44 geoms down to 2
-.venv/bin/mjpython scene_reduce.py island scenes/rail-original.xml
+python3.12 -m venv .venv-viewer
+.venv-viewer/bin/python -m pip install -r requirements-viewer.txt
+run_dir=$(mktemp -d)
+.venv-viewer/bin/python policy_eval.py run "$run_dir/demo" --task examples.slide_eval:task \
+  --policy direct=examples.slide_eval:direct --policy detour=examples.slide_eval:detour --episodes 1
+cat "$run_dir/demo/report.md"
+.venv-viewer/bin/python policy_eval.py replay "$run_dir/demo/episodes/direct/000/case.json" \
+  --headless --grader examples.slide_eval:grader
 ```
+
+The report shows **direct 0/1** and **detour 1/1**. Replay checks all 600 physics steps, the recorded obstacle contact, and the task verdict. For the native viewer on macOS, run the last command with `.venv-viewer/bin/mjpython` and omit `--headless`. [MuJoCo viewer documentation](https://mujoco.readthedocs.io/en/3.3.7/python.html#passive-viewer)
+
+### Download a recorded failure
+
+[Download the direct-vs-detour example ZIP](examples/direct-vs-detour.zip?raw=true). It contains both generated reports, the direct policy’s compiled scene, trajectory, and case manifest, and the project license and example credits. Keep the extracted files together.
+
+```sh
+replay_dir=$(mktemp -d)
+.venv-viewer/bin/python -m zipfile -e examples/direct-vs-detour.zip "$replay_dir"
+cat "$replay_dir/report.md"
+.venv-viewer/bin/python policy_eval.py replay "$replay_dir/episodes/direct/000/case.json" \
+  --headless --grader examples.slide_eval:grader
+```
+
+### Example requirements
+
+| Example | Dependencies and assets |
+| --- | --- |
+| Tabletop evaluation and downloaded replay | `requirements-viewer.txt`. Scene and policies are bundled. |
+| Rail stop, shelf drop, and sliding gauge | `requirements.txt` pins MuJoCo 3.1.6. XML fixtures are bundled. Optional video rendering uses Pillow and FFmpeg. |
+| SO-101 policy evaluation | `requirements-viewer.txt` plus access to the [SO-101 placement repository](https://github.com/elainechen1002/so101-leap-simulation), which includes its default checkpoint. Add your own checkpoint with `--policy`. |
+| SO-101 and xArm 7 parallel arm search | `requirements-viewer.txt`, the SO-101 placement repository, and the xArm 7 assets from [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie/tree/main/ufactory_xarm7). |
+| Contact regression | A saved parallel arm search run and the SO-101 placement repository with its checkpoint. |
 
 ## What runs
 
@@ -26,26 +57,18 @@ python3.12 -m venv .venv
 
 Compare two checkpoints on the same task, or supply a Python adapter for your own policy. SceneSieve reports task completion, success within the contact limit, and unexpected contact pairs. The evaluation interface follows the task and policy split used by [RoboCurve's Inspect Robots](https://github.com/robocurve/inspect-robots#python-api).
 
-Use MuJoCo 3.3.7 from `requirements-viewer.txt`. The built-in SO-101 task uses the local placement project and its saved checkpoints. It holds the target, pickup perturbation, and occupied squares fixed across policies.
+The SO-101 task holds the target, pickup perturbation, and occupied squares fixed across policies. The default comparison uses the scripted demonstration and the placement project’s tracked `placement-policy.json` checkpoint.
 
 ```sh
-arm_project="$HOME/so101-leap-simulation"
+git clone https://github.com/elainechen1002/so101-leap-simulation.git
 run_dir=$(mktemp -d)
 .venv-viewer/bin/python policy_eval.py so101 "$run_dir/so101" \
-  --policy scripted=demonstration \
-  --policy "trained=$arm_project/placement-policy.json" \
-  --policy "user-trained=$arm_project/placement-user-policy.json"
+  --arm-project ./so101-leap-simulation
 ```
 
-The task allows gripper–block and normal support contacts. With seed 20261211, the scripted baseline completed 11/27 placements, the trained checkpoint completed 25/27, and the user-trained checkpoint completed 27/27. SceneSieve observed no unexpected contact above 2 mm on those scenes.
+The task allows gripper–block and normal support contacts. With seed 20261211, the scripted baseline completed 11/27 placements and the tracked checkpoint completed 25/27. A separate locally trained checkpoint completed 27/27. To include your own checkpoint, pass repeatable `--policy` arguments for each policy you want to compare, for example `--policy scripted=demonstration --policy candidate=/path/to/checkpoint.json`.
 
 ### Bring a model and a task
-
-```sh
-.venv-viewer/bin/python policy_eval.py run "$run_dir/custom" --task examples.slide_eval:task \
-  --policy direct=examples.slide_eval:direct --policy detour=examples.slide_eval:detour --episodes 5
-.venv-viewer/bin/mjpython policy_eval.py replay "$run_dir/custom/episodes/direct/000/case.json"
-```
 
 A task factory builds a `Task` with its `MjModel`, seeded reset, horizon, success check, and expected collision pairs. A policy factory receives the model and returns a callable. Each tick passes the instruction, joint state, and time to the policy. The adapter returns one actuator command per actuator. Supply additional observations such as camera images with `Task.observe` and handle checkpoint loading and preprocessing in the policy adapter.
 
@@ -55,13 +78,11 @@ For a simulator loop you already own, instantiate `EpisodeRecorder(model, data)`
 
 ## Parallel arm search
 
-Use MuJoCo 3.3.7 for both arms. The SO-101 uses the [placement scene and controller](https://github.com/elainechen1002/so101-leap-simulation) at commit `60c6024` or later. The xArm 7 uses its stock home keyframe and actuators in [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie/tree/main/ufactory_xarm7).
+Use the Quick start environment and the SO-101 checkout from Policy evaluation. The SO-101 uses the [placement scene and controller](https://github.com/elainechen1002/so101-leap-simulation) at commit `60c6024` or later. The xArm 7 uses its stock home keyframe and actuators in [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie/tree/main/ufactory_xarm7).
 
 ```sh
-python3.12 -m venv .venv-viewer
-.venv-viewer/bin/python -m pip install -r requirements-viewer.txt
-git clone https://github.com/elainechen1002/so101-leap-simulation.git
-git clone https://github.com/google-deepmind/mujoco_menagerie.git
+git clone --filter=blob:none --sparse https://github.com/google-deepmind/mujoco_menagerie.git
+git -C mujoco_menagerie sparse-checkout set ufactory_xarm7
 
 run_dir=$(mktemp -d)
 .venv-viewer/bin/python multi_arm_rl.py train "$run_dir/run" \
@@ -131,7 +152,7 @@ Use `--contact-ms 24 20 16` to test a different grid. The command writes a repor
 ## Inspect another scene
 
 ```sh
-.venv/bin/python scene_reduce.py scan scenes/rail-original.xml --limit-mm 10 --steps 1000
+.venv-viewer/bin/python scene_reduce.py scan scenes/rail-original.xml --limit-mm 10 --steps 1000
 .venv-viewer/bin/mjpython scene_reduce.py island mujoco_menagerie/ufactory_xarm7/scene.xml \
   --keyframe home --limit-mm 2
 .venv-viewer/bin/python scene_reduce.py scan mujoco_menagerie/ufactory_xarm7/scene.xml \
@@ -172,6 +193,10 @@ Studio connects over localhost to MuJoCo in the Python process. Load the same ad
 | Sliding gauge | 5 → 2 | 80 / 80 mm | 50 mm minimum clearance |
 
 ```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+rail_dir=$(mktemp -d)
+.venv/bin/python scene_reduce.py demo "$rail_dir/rail" --verbose
 .venv/bin/python scene_reduce.py check scenes/rail-reduced.xml \
   --box-geom carriage_face --other-geom stop --gap-axis=-x \
   --max-penetration 0.025 --steps 1000 --expect fail
@@ -179,3 +204,9 @@ Studio connects over localhost to MuJoCo in the Python process. Load the same ad
 ```
 
 The gauge can run live with `watch` or be moved by hand with `watch --manual`. Manual mode selects the box with **1** or **2**, moves it in XY with the arrow keys, and moves it in Z with **Page Up** or **Page Down**. The full [contact fixture notes](docs/contact-fixtures.md) preserve the reduction commands, passing controls, replay settings, and the original MuJoCo 3.0.0 versus 3.1.6 height check.
+
+## License
+
+SceneSieve’s original code is available under the [MIT License](LICENSE). Copyright (c) 2026 Elaine Chen.
+
+Dependencies and external robot assets retain their own licenses. The bundled replay was generated from SceneSieve’s tabletop task using [MuJoCo 3.3.7](https://github.com/google-deepmind/mujoco/blob/3.3.7/LICENSE). The example ZIP includes `NOTICE.md` with its provenance.

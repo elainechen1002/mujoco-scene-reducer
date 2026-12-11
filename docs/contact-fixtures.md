@@ -91,13 +91,12 @@ This is a contact-compliance test fixture. All runs use MuJoCo 3.1.6, 500 steps 
 
 The [shelf-drop replay](../shelf-drop-comparison.mp4) shows the two failing runs from the same camera and pauses at both measured events. Its close-up uses the same geometry check as the CLI.
 
-To render it again on the M5, use the existing Pillow and FFmpeg installation alongside the pinned MuJoCo environment. Choose a fresh MP4 path.
+To render it again, install Pillow in the fixture environment and put FFmpeg on your PATH. Choose a fresh MP4 path.
 
 ```sh
-PYTHONPATH="$PWD/.venv/lib/python3.12/site-packages" \
-  "$HOME/.venvs/lerobot/bin/python" render_shelf_drop.py \
-  scenes/drop-original.xml scenes/drop-reduced.xml shelf-drop-replay.mp4 \
-  --ffmpeg "$HOME/.venvs/lerobot/bin/ffmpeg"
+.venv/bin/python -m pip install 'Pillow>=10.1'
+.venv/bin/python render_shelf_drop.py \
+  scenes/drop-original.xml scenes/drop-reduced.xml shelf-drop-replay.mp4
 ```
 
 ## Historical deep-overlap demo
@@ -121,9 +120,11 @@ Check the saved scene in a fresh process. The `--expect` flag lets the shell tre
 .venv/bin/python scene_reduce.py check scenes/reduced.xml --body probe_box --below 0.8 --steps 500 --expect fail
 ```
 
-For the passing control, the M5 already has `.venv-control`. To recreate it, use `python3.12 -m venv .venv-control` and `.venv-control/bin/python -m pip install mujoco==3.0.0 numpy==1.26.4`.
+For the passing control, install MuJoCo 3.0.0 in a separate environment.
 
 ```sh
+python3.12 -m venv .venv-control
+.venv-control/bin/python -m pip install mujoco==3.0.0 numpy==1.26.4
 .venv-control/bin/python scene_reduce.py check scenes/reduced.xml --body probe_box --below 0.8 --steps 500 --expect pass
 ```
 
