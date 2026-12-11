@@ -1,4 +1,4 @@
-"""Small wireframe snapshots of the colliding MuJoCo shapes."""
+"""World-space outlines for the colliding MuJoCo shapes."""
 
 from itertools import product
 
@@ -9,6 +9,10 @@ import numpy as np
 CORNERS = np.array(list(product((-1, 1), repeat=3)))
 EDGES = [(i, i ^ bit) for i in range(8) for bit in (1, 2, 4) if i < (i ^ bit)]
 ANGLES = np.linspace(0, 2 * np.pi, 25)
+HIGHLIGHT = np.array([1.0, 0.29, 0.22, 1.0], dtype=np.float32)
+ZERO = np.zeros(3)
+IDENTITY = np.eye(3).ravel()
+CAPSULE = int(mujoco.mjtGeom.mjGEOM_CAPSULE)
 
 
 def lines_from_path(path):
@@ -43,14 +47,16 @@ def shape_lines(model, geom_id, plane_center, plane_radius):
         radius, half = size[:2]
         ring = radius * np.column_stack([np.cos(ANGLES), np.sin(ANGLES), np.zeros(len(ANGLES))])
         top, bottom = ring + [0, 0, half], ring - [0, 0, half]
-        lines = [lines_from_path(top), lines_from_path(bottom), np.stack([top[::6], bottom[::6]], axis=1)]
+        lines = [lines_from_path(top)]
+        if half > 0:
+            lines.extend((lines_from_path(bottom), np.stack([top[:-1:6], bottom[:-1:6]], axis=1)))
         if shape == geom.mjGEOM_CAPSULE:
             semicircle = ANGLES[:13]
-            for z in (-half, half):
+            for side in (-1, 1):
                 for dimension in (0, 1):
                     path = np.zeros((len(semicircle), 3))
                     path[:, dimension] = radius * np.cos(semicircle)
-                    path[:, 2] = z + np.sign(z) * radius * np.sin(semicircle)
+                    path[:, 2] = side * (half + radius * np.sin(semicircle))
                     lines.append(lines_from_path(path))
         return np.concatenate(lines)
     if shape == geom.mjGEOM_MESH:
@@ -69,24 +75,36 @@ def shape_lines(model, geom_id, plane_center, plane_radius):
     return box_lines(half) + center
 
 
-def project_pair(model, pair, positions, rotations, width, height):
-    """Return two line arrays in panel pixels, preserving the captured relative pose."""
-    forward = np.array([-0.52, 0.76, -0.44])
-    right = np.cross(forward, [0, 0, 1])
-    right /= np.linalg.norm(right)
-    up = np.cross(right, forward)
-    up /= np.linalg.norm(up)
-    basis = np.stack([right, -up], axis=1)
-    projected = []
-    for index, geom_id in enumerate(pair):
-        other = 1 - index
-        rotation = rotations[index].reshape(3, 3)
-        center = (positions[other] - positions[index]) @ rotation
-        center[2] = 0
-        radius = max(float(model.geom_rbound[pair[other]]), 0.025)
-        local = shape_lines(model, geom_id, center, 1.35 * radius)
-        projected.append((local @ rotation.T + positions[index]) @ basis)
-    all_points = np.concatenate(projected).reshape(-1, 2)
-    low, high = all_points.min(axis=0), all_points.max(axis=0)
-    scale = min((width - 26) / max(high[0] - low[0], 1e-6), (height - 24) / max(high[1] - low[1], 1e-6))
-    return [(lines - (low + high) / 2) * scale + [width / 2, height / 2] for lines in projected]
+def world_outline(model, data, geom_id, other_id):
+    """Return world-space line segments for the geom's current pose."""
+    position = data.geom_xpos[geom_id]
+    rotation = data.geom_xmat[geom_id].reshape(3, 3)
+    # Draw only a local patch of an infinite plane around the other collider.
+    center = (data.geom_xpos[other_id] - position) @ rotation
+    center[2] = 0
+    radius = max(float(model.geom_rbound[other_id]), 0.025)
+    local = shape_lines(model, geom_id, center, 1.35 * radius)
+    return local @ rotation.T + position
+
+
+def highlight_segments(model, data, pairs):
+    """Yield the width and endpoints for each active outline segment."""
+    outlined = set()
+    for pair in pairs:
+        for geom_id, other_id in (pair, pair[::-1]):
+            plane = model.geom_type[geom_id] == mujoco.mjtGeom.mjGEOM_PLANE
+            key = (geom_id, other_id if plane else geom_id)
+            if key in outlined:
+                continue
+            outlined.add(key)
+            radius = model.geom_rbound[other_id if plane else geom_id]
+            width = max(0.0001, min(0.0015 * model.stat.extent, 0.045 * radius))
+            for start, end in world_outline(model, data, geom_id, other_id):
+                yield width, start, end
+
+
+def draw_segment(geom, width, start, end):
+    mujoco.mjv_initGeom(geom, CAPSULE, ZERO, ZERO, IDENTITY, HIGHLIGHT)
+    mujoco.mjv_connector(geom, CAPSULE, width, start, end)
+    geom.emission = 0.75
+    geom.specular = 0

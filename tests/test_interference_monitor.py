@@ -5,7 +5,7 @@ import mujoco
 import numpy as np
 
 from interference_monitor import InterferenceMonitor
-from interference_preview import project_pair
+from interference_outline import world_outline
 
 
 SCENES = Path(__file__).resolve().parents[1] / "scenes"
@@ -24,15 +24,15 @@ class InterferenceMonitorTest(unittest.TestCase):
         hit, = named.scan(data)
         self.assertEqual(hit.source, "Box geometry")
         self.assertAlmostEqual(hit.depth, 0.04)
-        ids = list(hit.pair)
-        capture = data.geom_xpos[ids].copy(), data.geom_xmat[ids].copy()
+        for geom_id, other_id in (hit.pair, hit.pair[::-1]):
+            lines = world_outline(model, data, geom_id, other_id)
+            self.assertEqual(lines.shape, (12, 2, 3))
+            np.testing.assert_allclose(lines.min(axis=(0, 1)), data.geom_xpos[geom_id] - model.geom_size[geom_id])
+            np.testing.assert_allclose(lines.max(axis=(0, 1)), data.geom_xpos[geom_id] + model.geom_size[geom_id])
 
         data.qpos[0] = -0.75
         mujoco.mj_forward(model, data)
         self.assertEqual(named.scan(data), ())
-        outlines = project_pair(model, hit.pair, *capture, 300, 160)
-        self.assertEqual([lines.shape for lines in outlines], [(12, 2, 2), (12, 2, 2)])
-        self.assertTrue(all(np.isfinite(lines).all() for lines in outlines))
 
     def test_default_scan_excludes_unrelated_visual_shapes(self):
         model = mujoco.MjModel.from_xml_path(str(SCENES / "rail-original.xml"))
