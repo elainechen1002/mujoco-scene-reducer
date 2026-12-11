@@ -20,18 +20,17 @@ class InterferencePairs(messages.Snapshot):
 
 
 class InterferenceDetector(plugin.SimPlugin):
-    def __init__(self, limit=DEFAULT_LIMIT, pairs=()):
+    def __init__(self, limit=DEFAULT_LIMIT, pairs=(), *, body_pairs=()):
         self.limit = limit
         self.pairs = tuple(pairs)
+        self.body_pairs = tuple(body_pairs)
         self.monitor = None
-        self.pose = None
         self.last_time = None
         self.active = ()
 
     @messages.handler
     def on_model(self, event: messages.PostModelEvent):
-        self.monitor = InterferenceMonitor(event.model, self.limit, self.pairs)
-        self.pose = mujoco.MjData(event.model)
+        self.monitor = InterferenceMonitor(event.model, self.limit, self.pairs, body_pairs=self.body_pairs)
         self.last_time = None
         self.active = ()
         self.handle.send_to_viewer(InterferencePairs(id(event.model), ()))
@@ -40,18 +39,14 @@ class InterferenceDetector(plugin.SimPlugin):
     def on_step(self, event: messages.PostStepEvent):
         if self.monitor is None:
             return
-        data, pose = event.data, self.pose
-        if (data.time == self.last_time and np.array_equal(data.qpos, pose.qpos)
+        data, pose = event.data, self.monitor.pose
+        if (pose is not None and data.time == self.last_time and np.array_equal(data.qpos, pose.qpos)
                 and np.array_equal(data.mocap_pos, pose.mocap_pos)
                 and np.array_equal(data.mocap_quat, pose.mocap_quat)):
             return
         self.last_time = data.time
-        pose.qpos[:] = data.qpos
-        pose.mocap_pos[:] = data.mocap_pos
-        pose.mocap_quat[:] = data.mocap_quat
-        mujoco.mj_kinematics(event.model, pose)
 
-        active = tuple(sorted(hit.pair for hit in self.monitor.scan(pose, data)))
+        active = tuple(sorted(hit.pair for hit in self.monitor.sample(data)))
         if active != self.active:
             self.active = active
             self.handle.send_to_viewer(InterferencePairs(id(event.model), active))
@@ -82,7 +77,9 @@ class InterferenceIsland(plugin.ViewerPlugin):
 
         if self.active is None or self.active.model_id != self.model_id:
             return
-        for width, start, end in highlight_segments(self.viewer.model, self.viewer.data, self.active.pairs):
+        for width, start, end in highlight_segments(
+            self.viewer.model, self.viewer.data, self.active.pairs, geomgroup=self.viewer.vis_options.geomgroup,
+        ):
             stroke = mujoco.MjvGeom()
             draw_segment(stroke, width, start, end)
             self.strokes.append(stroke)

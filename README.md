@@ -12,13 +12,45 @@ python3.12 -m venv .venv
 .venv/bin/mjpython scene_reduce.py island scenes/rail-original.xml
 ```
 
-The last command opens MuJoCo’s native desktop viewer on macOS. Press **Space** to start or pause the simulation and **R** to reset. The carriage face and stop light up when their overlap exceeds 10 mm. You can supply your own MJCF path and change the threshold with `--limit-mm`. For a pair of boxes with collision response disabled, opt it into the geometric scan with `--pair`.
+The last command opens MuJoCo’s native desktop viewer on macOS. Press **Space** to start or pause the simulation and **R** to reset. The carriage face and stop light up when their overlap exceeds 10 mm. You can supply your own MJCF, URDF, or compiled MuJoCo model. The terminal reports the two colliders, the depth, and simulation time when a pair begins overlapping.
 
 ```sh
 .venv/bin/mjpython scene_reduce.py island scenes/gauge-hit.xml --pair coupon gauge --limit-mm 20
 ```
 
-The monitor measures overlap directly for world-aligned boxes and uses MuJoCo’s reported depth for other contacts. The automatic box scan looks at collision-enabled and explicitly declared pairs. It measures the smallest overlap across the three world axes, while the reducer’s individual box check measures the axis you select. For shapes such as height fields, the highlight shows the collider bounds.
+The automatic scan measures overlap between collision-enabled world-aligned boxes and reads MuJoCo contact depths for other rigid shapes. Use `--pair GEOM GEOM` to check a specific pair, including pairs with collision response disabled. Use `--body-pair BODY BODY` when robot collision geoms are unnamed. It checks the collision shapes attached directly to the two bodies. Both options are repeatable. When the contact shape is hidden, the viewer outlines the main visible shape on that robot link.
+
+### SO-101, xArm 7, and other robot scenes
+
+Use the newer viewer environment for MJCF features such as the SO-101’s `maxhullvert` attribute. The 3.1.6 reducer environment remains available for reproducing the original fixture.
+
+```sh
+python3.12 -m venv .venv-viewer
+.venv-viewer/bin/python -m pip install -r requirements-viewer.txt
+git clone https://github.com/google-deepmind/mujoco_menagerie.git
+.venv-viewer/bin/mjpython scene_reduce.py island mujoco_menagerie/robotstudio_so101/scene_box.xml --limit-mm 2
+.venv-viewer/bin/mjpython scene_reduce.py island mujoco_menagerie/ufactory_xarm7/scene.xml --keyframe home --limit-mm 2
+```
+
+Use `scan` with the same model and options to check without opening a window. The default checks the starting pose. Add `--steps` to simulate forward and report the maximum penetration for each pair. The command exits with status 1 when a pair exceeds the threshold and 0 when the scan is clear.
+
+```sh
+.venv-viewer/bin/python scene_reduce.py scan mujoco_menagerie/ufactory_xarm7/scene.xml --keyframe home --limit-mm 2 --steps 500
+```
+
+### Monitor a training loop
+
+Import this project in the Python process that owns the environment. Construct one monitor per environment and sample its existing `MjData` after stepping, at the frequency your training task needs. The monitor recomputes collision geometry in its own scratch state. It reports depth in meters and the two MuJoCo geom IDs. Normal soft contacts can exceed a tolerance, including grasps and placements.
+
+```python
+from interference_monitor import InterferenceMonitor
+
+monitor = InterferenceMonitor(env_model, limit=0.002)
+# In your observer after each environment step:
+overlaps = monitor.sample(env_data)
+```
+
+For an existing native passive viewer, call `draw_highlights(viewer.user_scn, env_model, monitor.pose, overlaps, geomgroup=viewer.opt.geomgroup)` from `interference_outline` while holding the viewer lock. Call `viewer.sync()` after releasing it.
 
 ### MuJoCo Studio in a browser
 

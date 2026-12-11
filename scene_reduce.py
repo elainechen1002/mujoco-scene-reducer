@@ -18,7 +18,7 @@ try:
 except ModuleNotFoundError as error:
     raise SystemExit("Install MuJoCo with python -m pip install -r requirements.txt") from error
 
-from interference_monitor import box_bounds
+from interference_monitor import InterferenceMonitor, box_bounds, geom_label
 
 
 class SceneError(Exception):
@@ -331,9 +331,50 @@ def run_rail_demo(output_dir: Path, video: bool, ffmpeg: str, verbose: bool) -> 
         render(original, reduced, control, check, output_dir / "rail-stop.mp4", ffmpeg)
 
 
-def run_island(scene: Path, limit_mm: float, pairs: list[list[str]], *, web: bool = False) -> None:
+def load_simulation(scene: Path, keyframe: str | None):
+    path = str(scene.resolve(strict=True))
+    if scene.suffix.lower() == ".mjb":
+        model = mujoco.MjModel.from_binary_path(path)
+    else:
+        model = mujoco.MjModel.from_xml_path(path)
+    data = mujoco.MjData(model)
+    key = None
+    if keyframe is not None:
+        key = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_KEY, keyframe)
+        if key < 0:
+            raise SceneError(f"Unknown keyframe {keyframe!r}.")
+        mujoco.mj_resetDataKeyframe(model, data, key)
+    mujoco.mj_forward(model, data)
+    return model, data, key
+
+
+def scan_scene(scene, limit, pairs, body_pairs, keyframe, steps) -> int:
+    model, data, _ = load_simulation(scene, keyframe)
+    monitor = InterferenceMonitor(model, limit, pairs, body_pairs=body_pairs)
+    peaks = {}
+    for step in range(steps + 1):
+        for hit in monitor.sample(data):
+            previous = peaks.get(hit.pair)
+            if previous is None or hit.depth > previous[0].depth:
+                peaks[hit.pair] = (hit, data.time)
+        if step < steps:
+            mujoco.mj_step(model, data)
+    if data.warning.number.any():
+        raise SceneError("MuJoCo reported a simulation warning during the scan.")
+    print(f"{model.ngeom} geoms | {steps} steps | {len(peaks)} overlapping pairs above {limit * 1000:g} mm")
+    for hit, time in sorted(peaks.values(), key=lambda record: record[0].depth, reverse=True):
+        print(format_overlap(model, hit, time))
+    return 1 if peaks else 0
+
+
+def format_overlap(model, hit, time):
+    first, second = (geom_label(model, geom_id) for geom_id in hit.pair)
+    return f"{time:8.3f} s | {hit.depth * 1000:8.2f} mm | {first} + {second} | {hit.source}"
+
+
+def run_island(scene, limit, pairs, body_pairs, keyframe, *, web=False) -> None:
     if not web:
-        run_native_highlights(scene, limit_mm / 1000, pairs)
+        run_native_highlights(scene, limit, pairs, body_pairs, keyframe)
         return
 
     try:
@@ -344,14 +385,16 @@ def run_island(scene: Path, limit_mm: float, pairs: list[list[str]], *, web: boo
     from interference_island import InterferenceDetector, InterferenceIsland
 
     config = viewer_protocol.ViewerConfig(gfx="web", private=True, open_browser=True)
-    launch_web.run(
-        config,
-        model_path=str(scene.resolve(strict=True)),
-        plugins=[app.App(), *app.SIM_PLUGINS, InterferenceDetector(limit_mm / 1000, pairs), InterferenceIsland()],
-    )
+    detector = InterferenceDetector(limit, pairs, body_pairs=body_pairs)
+    plugins = [app.App(), *app.SIM_PLUGINS, detector, InterferenceIsland()]
+    if keyframe is None:
+        launch_web.run(config, model_path=str(scene.resolve(strict=True)), plugins=plugins)
+    else:
+        model, data, _ = load_simulation(scene, keyframe)
+        launch_web.run(config, model=model, data=data, plugins=plugins)
 
 
-def run_native_highlights(scene: Path, limit: float, pairs: list[list[str]]) -> None:
+def run_native_highlights(scene, limit, pairs, body_pairs, keyframe) -> None:
     from queue import Empty, SimpleQueue
     from time import monotonic, sleep
 
@@ -361,22 +404,21 @@ def run_native_highlights(scene: Path, limit: float, pairs: list[list[str]]) -> 
     except ImportError as error:
         raise SceneError("Install the desktop viewer dependencies with requirements.txt.") from error
 
-    from interference_monitor import InterferenceMonitor
-    from interference_outline import draw_segment, highlight_segments
+    from interference_outline import draw_highlights
 
-    model = mujoco.MjModel.from_xml_path(str(scene.resolve(strict=True)))
-    data = mujoco.MjData(model)
-    mujoco.mj_forward(model, data)
-    monitor = InterferenceMonitor(model, limit, pairs)
+    model, data, initial_key = load_simulation(scene, keyframe)
+    monitor = InterferenceMonitor(model, limit, pairs, body_pairs=body_pairs)
     timestep = model.opt.timestep
     keys = SimpleQueue()
     paused = True
     step_budget = 0.0
+    previous_hits = set()
 
-    with viewer.launch_passive(model, data, key_callback=keys.put, show_left_ui=False, show_right_ui=False) as live:
+    with viewer.launch_passive(
+        model, data, key_callback=keys.put, show_left_ui=False, show_right_ui=model.nu > 0,
+    ) as live:
         print("MuJoCo highlights | Space plays or pauses | R resets", flush=True)
         overlay = live.user_scn
-        geoms = overlay.geoms
         previous_frame = monotonic()
         while live.is_running():
             frame_start = monotonic()
@@ -390,10 +432,14 @@ def run_native_highlights(scene: Path, limit: float, pairs: list[list[str]]) -> 
                         paused = not paused
                         previous_frame = frame_start
                     elif key == glfw.KEY_R:
-                        mujoco.mj_resetData(model, data)
+                        if keyframe is None:
+                            mujoco.mj_resetData(model, data)
+                        else:
+                            mujoco.mj_resetDataKeyframe(model, data, initial_key)
                         mujoco.mj_forward(model, data)
                         step_budget = 0.0
                         previous_frame = frame_start
+                        previous_hits.clear()
 
                 if not paused:
                     step_budget += min(0.05, frame_start - previous_frame)
@@ -401,12 +447,12 @@ def run_native_highlights(scene: Path, limit: float, pairs: list[list[str]]) -> 
                         mujoco.mj_step(model, data)
                         step_budget -= timestep
 
-                mujoco.mj_kinematics(model, data)
-                active = (hit.pair for hit in monitor.scan(data))
-                overlay.ngeom = 0
-                for geom, (width, start, end) in zip(geoms, highlight_segments(model, data, active)):
-                    draw_segment(geom, width, start, end)
-                    overlay.ngeom += 1
+                hits = monitor.sample(data)
+                draw_highlights(overlay, model, monitor.pose, hits, geomgroup=live.opt.geomgroup)
+                for hit in hits:
+                    if hit.pair not in previous_hits:
+                        print(format_overlap(model, hit, data.time), flush=True)
+                previous_hits = {hit.pair for hit in hits}
 
             live.sync()
             previous_frame = frame_start
@@ -579,24 +625,39 @@ def main() -> int:
     demo_parser.add_argument("--video", action="store_true", help="render an MP4 of the original, reduced, and control runs")
     demo_parser.add_argument("--ffmpeg", default="ffmpeg", help="path to FFmpeg for video")
     demo_parser.add_argument("--verbose", action="store_true", help="show each attempted deletion")
-    island_parser = commands.add_parser("island", help="open MuJoCo with in-scene interference highlights")
-    island_parser.add_argument("scene", type=Path, help="MJCF scene to open")
-    island_parser.add_argument("--limit-mm", type=float, default=10.0, help="alert depth in mm (default: 10)")
-    island_parser.add_argument("--web", action="store_true", help="use the Studio browser viewer on localhost")
-    island_parser.add_argument(
+    overlap_options = argparse.ArgumentParser(add_help=False)
+    overlap_options.add_argument("scene", type=Path, help="MJCF, URDF, or compiled MuJoCo model")
+    overlap_options.add_argument("--limit-mm", type=float, default=10.0, help="alert depth in mm (default: 10)")
+    overlap_options.add_argument("--keyframe", help="start from a named MJCF keyframe")
+    overlap_options.add_argument(
         "--pair", action="append", nargs=2, default=[], metavar=("GEOM", "GEOM"),
-        help="also monitor this pair of box geoms even if its collision response is disabled",
+        help="also measure these two named geoms even if collision response is disabled",
     )
+    overlap_options.add_argument(
+        "--body-pair", action="append", nargs=2, default=[], metavar=("BODY", "BODY"),
+        help="also measure collision geoms on these two named bodies",
+    )
+    island_parser = commands.add_parser(
+        "island", parents=[overlap_options], help="open MuJoCo with in-scene interference highlights",
+    )
+    island_parser.add_argument("--web", action="store_true", help="use the Studio browser viewer on localhost")
+    scan_parser = commands.add_parser("scan", parents=[overlap_options], help="measure interfering pairs headlessly")
+    scan_parser.add_argument("--steps", type=int, default=0, help="physics steps after checking the starting pose")
 
     args = parser.parse_args()
-    if args.command == "island":
+    if args.command in ("island", "scan"):
         if not math.isfinite(args.limit_mm) or args.limit_mm < 0:
             parser.error("--limit-mm must be finite and nonnegative")
+        if args.command == "scan" and args.steps < 0:
+            parser.error("--steps must be nonnegative")
+        options = (args.scene, args.limit_mm / 1000, args.pair, args.body_pair, args.keyframe)
         try:
-            run_island(args.scene, args.limit_mm, args.pair, web=args.web)
+            if args.command == "scan":
+                return scan_scene(*options, steps=args.steps)
+            run_island(*options, web=args.web)
         except KeyboardInterrupt:
             pass
-        except (SceneError, OSError, RuntimeError, ValueError) as error:
+        except (SceneError, OSError, mujoco.FatalError, RuntimeError, ValueError) as error:
             print(f"Error: {error}", file=sys.stderr)
             return 2
         return 0

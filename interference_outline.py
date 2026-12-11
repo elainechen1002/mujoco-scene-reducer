@@ -65,7 +65,7 @@ def shape_lines(model, geom_id, plane_center, plane_radius):
         vertices = model.mesh_vert[vertex : vertex + model.mesh_vertnum[mesh_id]]
         face = model.mesh_faceadr[mesh_id]
         count = int(model.mesh_facenum[mesh_id])
-        faces = model.mesh_face[face : face + count : max(1, (count + 119) // 120)]
+        faces = model.mesh_face[face : face + count : max(1, (count + 39) // 40)]
         if faces.size:
             edges = np.concatenate([faces[:, (0, 1)], faces[:, (1, 2)], faces[:, (2, 0)]])
             return vertices[np.unique(np.sort(edges, axis=1), axis=0)]
@@ -87,11 +87,22 @@ def world_outline(model, data, geom_id, other_id):
     return local @ rotation.T + position
 
 
-def highlight_segments(model, data, pairs):
+def highlight_segments(model, data, pairs, *, geomgroup=None):
     """Yield the width and endpoints for each active outline segment."""
     outlined = set()
     for pair in pairs:
-        for geom_id, other_id in (pair, pair[::-1]):
+        for collider, other_id in (pair, pair[::-1]):
+            geom_id = collider
+            group = model.geom_group[collider]
+            body_id = model.geom_bodyid[collider]
+            if body_id and geomgroup is not None and 0 <= group < len(geomgroup) and not geomgroup[group]:
+                first = model.body_geomadr[body_id]
+                visible = [
+                    i for i in range(first, first + model.body_geomnum[body_id])
+                    if 0 <= model.geom_group[i] < len(geomgroup) and geomgroup[model.geom_group[i]]
+                ]
+                if visible:
+                    geom_id = max(visible, key=model.geom_rbound.__getitem__)
             plane = model.geom_type[geom_id] == mujoco.mjtGeom.mjGEOM_PLANE
             key = (geom_id, other_id if plane else geom_id)
             if key in outlined:
@@ -108,3 +119,15 @@ def draw_segment(geom, width, start, end):
     mujoco.mjv_connector(geom, CAPSULE, width, start, end)
     geom.emission = 0.75
     geom.specular = 0
+
+
+def draw_highlights(scene, model, pose, hits, *, geomgroup=None, start=0):
+    """Write outlines into a native viewer's user scene from the given offset."""
+    segments = highlight_segments(model, pose, (hit.pair for hit in hits), geomgroup=geomgroup)
+    geoms = scene.geoms
+    scene.ngeom = start
+    for segment in segments:
+        if scene.ngeom == scene.maxgeom:
+            break
+        draw_segment(geoms[scene.ngeom], *segment)
+        scene.ngeom += 1

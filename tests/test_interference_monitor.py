@@ -60,3 +60,33 @@ class InterferenceMonitorTest(unittest.TestCase):
         self.assertEqual({model.geom(i).name for i in hit.pair}, {"floor", "sphere"})
         self.assertEqual(hit.source, "Solver contact")
         self.assertAlmostEqual(hit.depth, 0.02)
+
+    def test_body_pair_checks_non_box_collision_geoms_at_current_pose(self):
+        model = mujoco.MjModel.from_xml_string("""
+            <mujoco><default><geom contype="1" conaffinity="0"/></default>
+              <worldbody>
+                <body name="fixture">
+                  <geom name="bumper" type="sphere" size=".10"/>
+                </body>
+                <body name="link" pos=".30 0 0">
+                  <joint type="slide" axis="1 0 0"/>
+                  <geom type="capsule" size=".10 .05"/>
+                  <geom type="sphere" size=".40" contype="0" conaffinity="0" />
+                </body>
+              </worldbody>
+            </mujoco>
+        """)
+        data = mujoco.MjData(model)
+        mujoco.mj_forward(model, data)
+        monitor = InterferenceMonitor(model, body_pairs=[("fixture", "link")])
+        self.assertEqual(monitor.sample(data), ())
+
+        original_positions = data.geom_xpos.copy()
+        data.qpos[0] = -.15
+        self.assertEqual(InterferenceMonitor(model).sample(data), ())
+        hit, = monitor.sample(data)
+        self.assertEqual(hit.pair, (0, 1))
+        self.assertEqual(hit.source, "Geom distance")
+        self.assertAlmostEqual(hit.depth, .05)
+        np.testing.assert_equal(data.geom_xpos, original_positions)
+        self.assertEqual(data.ncon, 0)
