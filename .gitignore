@@ -3,3 +3,4 @@ __pycache__/
 MUJOCO_LOG.TXT
 /mujoco-comparison.mp4
 /scenes/reduced-demo.xml
+/so101-rl-demo/

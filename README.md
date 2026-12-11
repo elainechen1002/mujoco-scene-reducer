@@ -64,7 +64,23 @@ Press **Play** in Studio. Its browser viewer connects over localhost to the simu
 
 To use the highlights in your own Studio WebViewer launch, add `--plugins=/path/to/interference_island.py` to the Studio command. In a Python Studio launch, include `InterferenceDetector()` and `InterferenceIsland()` in your `plugins` list. [MuJoCo Studio plugin API](https://mujoco.readthedocs.io/en/4.1.0/studio/python_plugins.html)
 
-RL on the M5 can search for actions or initial positions that produce difficult contacts. The geometry and contact readings provide measurable outcomes for that search and for replaying any cases it finds.
+## SO-101 reach and overlap search
+
+The simulation demo uses the SO-101 placement scene, arm controller, and reach motion from the local `so101-leap-simulation` project. The training command uses its `make_board_spec` and reach observer hooks. The saved replay contains a compiled model and recorded control commands and can run with any MuJoCo 3.3.7 Python environment.
+
+```sh
+run_dir=$(mktemp -d)
+~/so101-leap-simulation/.venv/bin/python so101_rl.py train "$run_dir/run"
+~/so101-leap-simulation/.venv/bin/mjpython so101_rl.py replay "$run_dir/run/case.json"
+```
+
+The viewer opens at peak overlap. Press **Space** to play at quarter speed, **R** to restart, or **P** to return to the peak. Use `python` and add `--headless` to verify the recorded controls without opening a window.
+
+Three times during the reach, the Q-table chooses a shoulder-pan adjustment of −0.12, 0, or +0.12 rad. It sees the reach stage, previous adjustment, and the side of the path occupied by the obstacle. The sphere stays fixed during each attempt and has one physical contact pair with the wrist’s collision box. An independent sphere–box distance calculation checks the pair every 4 ms and awards one point per attempt if penetration exceeds 1 mm. SceneSieve samples the same pair at the controller’s 20 ms cadence. Gripper–block contact is logged separately. [MuJoCo model reference](https://mujoco.readthedocs.io/en/3.3.7/XMLreference.html#contact-pair)
+
+With seed 101, the two controls gave 0 and 1 point. The clean reach retained normal gripper–block contact. After 240 training attempts, the frozen policy found overlaps on 76 of 80 unseen placements versus 65 of 80 for uniform random actions on those same placements. SceneSieve caught at least one overlap in every confirmed learned reach and caught 91 of its 95 separate overlap intervals.
+
+`summary.json` stores the comparison, controls, and Q-table. `attempts.jsonl` records each placement, adjustments, and confirmed intervals with the timestamps SceneSieve caught. Keep `case.json` and `scene.mjb` together for replay.
 
 ## See the check live
 
