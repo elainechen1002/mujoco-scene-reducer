@@ -41,9 +41,28 @@ The original and reduced scenes both had active MuJoCo contacts at all 431 overl
 
 Run the contact and geometry regression check from the project directory with `.venv/bin/python -m unittest discover -s tests`.
 
+## Try a different scene
+
+The gauge scenes slide a small box along Y. The hit travels through the gauge and comes out clear on the far side. The miss starts 200 mm to the side and maintains at least 50 mm of clearance. These fixtures disable contact response so the trajectories have known geometric outcomes.
+
+```sh
+.venv/bin/python scene_reduce.py check scenes/gauge-hit.xml --box-geom coupon --other-geom gauge --gap-axis=+y --max-penetration 0.02 --steps 1500 --expect fail
+.venv/bin/python scene_reduce.py check scenes/gauge-miss.xml --box-geom coupon --other-geom gauge --gap-axis=+y --max-penetration 0.02 --steps 1500 --expect pass
+```
+
+The hit first overlaps at 0.849 s, exceeds 20 mm at 0.872 s, and peaks at 80 mm. It ends with 585.75 mm of clearance. The total separation stays positive for the miss. To change the outcome yourself, set the X coordinate of `coupon_carrier` in the miss scene from 0.20 to 0.10 m and rerun that check with `--expect fail`.
+
+The box check works on any two named boxes whose faces stay aligned with the world axes. When their extents intersect on all three axes, it measures the overlap along the selected axis. While they are separated, it reports the distance between the boxes. The sign in `--gap-axis=+y` indicates which side the box starts on.
+
+```sh
+.venv/bin/python scene_reduce.py reduce scenes/gauge-hit.xml gauge-reduced.xml --box-geom coupon --other-geom gauge --gap-axis=+y --max-penetration 0.02 --steps 1500 --verbose
+```
+
+That reduction keeps the 80 mm overlap and drops the scene from five shapes to two.
+
 ## Shelf drop with a surface-gap check
 
-The revised demo starts a 1 kg box at rest with 140 mm of clearance. The check subtracts the shelf’s top height from the box’s bottom height using the simulated geom positions. The geoms must be world-aligned boxes with overlapping horizontal footprints. The check records first overlap when the gap becomes negative and fails when the overlap exceeds 15 mm at a sampled step.
+The shelf demo starts a 1 kg box at rest with 140 mm of clearance. The centered box and shelf have world-aligned faces, so the check measures their vertical overlap directly. It records first overlap when the gap becomes negative and fails when the overlap exceeds 15 mm at a sampled step.
 
 ```sh
 .venv/bin/python scene_reduce.py reduce scenes/drop-original.xml scenes/drop-reduced.xml --box-geom probe_geom --shelf-geom shelf --max-penetration 0.015 --steps 500 --verbose

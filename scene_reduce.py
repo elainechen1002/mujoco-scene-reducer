@@ -54,7 +54,6 @@ class BoxGapCheck:
 
 
 Check = HeightCheck | BoxGapCheck
-IDENTITY_ROTATION = np.eye(3).flatten()
 
 
 @dataclass(frozen=True)
@@ -102,17 +101,25 @@ def box_gap_reader(model: mujoco.MjModel, check: BoxGapCheck) -> Callable[[mujoc
     box, other = ids
     axis = "xyz".index(check.axis[1])
     direction = 1 if check.axis[0] == "+" else -1
-    transverse = [index for index in range(3) if index != axis]
-    span = model.geom_size[box] + model.geom_size[other]
+    half_sizes = model.geom_size[ids, :, None]
+    initial = mujoco.MjData(model)
+    mujoco.mj_kinematics(model, initial)
+    start_offset = initial.geom_xpos[box, axis] - initial.geom_xpos[other, axis]
+    if direction * start_offset < -1e-12:
+        raise SceneError("The box starts on the opposite side from the specified gap axis.")
 
     def read_gap(data: mujoco.MjData) -> float:
-        if np.any(np.abs(data.geom_xmat[ids] - IDENTITY_ROTATION) > 1e-9):
+        rotations = np.abs(data.geom_xmat[ids].reshape(2, 3, 3))
+        alignment = np.rint(rotations)
+        if np.any(np.abs(rotations - alignment) > 1e-9):
             raise SceneError("The box gap check requires world-aligned faces.")
-        offset = data.geom_xpos[box] - data.geom_xpos[other]
-        if np.any(np.abs(offset[transverse]) >= span[transverse]):
-            raise SceneError("The two boxes must stay aligned across the measurement axis.")
-        gap = float(direction * offset[axis] - span[axis])
-        return 0.0 if abs(gap) < 1e-12 else gap
+        half_extents = (alignment @ half_sizes).reshape(2, 3)
+        positions = data.geom_xpos[ids]
+        lows, highs = positions - half_extents, positions + half_extents
+        gaps = lows.max(axis=0) - highs.min(axis=0)
+        if gaps.max() >= -1e-12:
+            return float(np.linalg.norm(np.maximum(gaps, 0)))
+        return float(gaps[axis])
 
     return read_gap
 
@@ -124,7 +131,7 @@ def measure(model: mujoco.MjModel, read_value: Callable[[mujoco.MjData], float],
     gap_check = isinstance(check, BoxGapCheck)
     if not math.isfinite(start) or start < (0 if gap_check else check.below):
         raise SceneError(
-            "The box gap must start at zero or above along the measurement axis." if gap_check else
+            "The box pair must start with a finite, nonnegative gap." if gap_check else
             "The body's starting height must be finite and at or above the threshold."
         )
 
@@ -186,7 +193,8 @@ def print_result(label: str, result: Result, check: Check) -> None:
             limit = f", limit exceeded at step {run.first_below}" if run.first_below is not None else ""
             print(
                 f"  Run {index} | {outcome}, start gap {run.start * 1000:.3f} mm, "
-                f"peak penetration {max(0, -run.minimum) * 1000:.3f} mm at step {run.min_step}, {overlap}{limit}"
+                f"peak penetration {max(0, -run.minimum) * 1000:.3f} mm at step {run.min_step}, {overlap}{limit}, "
+                f"end gap {run.final * 1000:.3f} mm"
             )
         else:
             print(

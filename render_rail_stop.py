@@ -55,7 +55,8 @@ def render_panel(frame, panel, renderer, playback, run, camera, step):
     playback.qpos[:] = run.positions[step]
     mujoco.mj_forward(run.model, playback)
     renderer.update_scene(playback, camera=camera)
-    renderer.scene.flags[mujoco.mjtRndFlag.mjRND_SHADOW] = int(run.model.ngeom > 2)
+    # Skip the shadow map so it cannot crawl across the small painted blocks as the camera orbits.
+    renderer.scene.flags[mujoco.mjtRndFlag.mjRND_SHADOW] = 0
     rgb = renderer.render()
     rgb[~rgb.any(axis=2)] = (222, 229, 229)
     frame.paste(Image.fromarray(rgb).resize((width, height), Image.Resampling.LANCZOS), (x, y))

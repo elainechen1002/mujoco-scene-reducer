@@ -59,7 +59,7 @@
     </body>
     <geom name="stop" type="box" pos=".86 0 .40" size=".10 .24 .16" material="violet"/>
     <body name="stop_mount" pos="1.145 0 .35">
-      <geom name="stop_housing" type="box" size=".19 .27 .165" material="teal"/>
+      <geom name="stop_housing" type="box" size=".19 .285 .165" material="teal"/>
       <geom name="stop_faceplate" type="box" pos=".193 0 0" size=".012 .225 .118" material="trim"/>
       <geom name="stop_fastener_a" type="cylinder" pos=".065 -.17 .17" size=".029 .008" material="porcelain"/>
       <geom name="stop_fastener_b" type="cylinder" pos=".065 .17 .17" size=".029 .008" material="porcelain"/>
