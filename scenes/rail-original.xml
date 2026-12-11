@@ -1,0 +1,100 @@
+<mujoco model="rail_stop">
+  <compiler angle="radian"/>
+  <option timestep="0.001" integrator="Euler" solver="Newton"/>
+  <statistic center="0 0 0.35" extent="4.6"/>
+  <visual>
+    <global fovy="34"/>
+    <quality shadowsize="3072" offsamples="8"/>
+    <headlight active="0"/>
+    <map shadowclip="1.2" shadowscale="0.65"/>
+  </visual>
+  <default>
+    <geom contype="0" conaffinity="0"/>
+  </default>
+  <asset>
+    <texture name="studio" type="2d" builtin="checker" width="128" height="128"
+             rgb1="0.65 0.67 0.68" rgb2="0.60 0.63 0.64"/>
+    <material name="studio_floor" texture="studio" texrepeat="12 12" reflectance="0"/>
+    <material name="deck" rgba="0.56 0.65 0.62 1" specular="0.15"/>
+    <material name="frame" rgba="0.24 0.30 0.36 1" specular="0.25"/>
+    <material name="trim" rgba="0.68 0.72 0.76 1" specular="0.55" shininess="0.65"/>
+    <material name="porcelain" rgba="0.91 0.90 0.82 1" specular="0.32"/>
+    <material name="violet" rgba="0.39 0.38 0.60 1" specular="0.27"/>
+    <material name="teal" rgba="0.17 0.43 0.45 1" specular="0.33"/>
+    <material name="signal" rgba="0.85 0.48 0.18 1" specular="0.45" shininess="0.5"/>
+    <mesh name="beveled_deck"
+          vertex="-1.94 -1.4 -.10  1.94 -1.4 -.10  2.02 -1.32 -.10  2.02 1.32 -.10  1.94 1.4 -.10  -1.94 1.4 -.10  -2.02 1.32 -.10  -2.02 -1.32 -.10
+                  -1.94 -1.4 .065  1.94 -1.4 .065  2.02 -1.32 .065  2.02 1.32 .065  1.94 1.4 .065  -1.94 1.4 .065  -2.02 1.32 .065  -2.02 -1.32 .065
+                  -1.92 -1.365 .10  1.92 -1.365 .10  1.985 -1.30 .10  1.985 1.30 .10  1.92 1.365 .10  -1.92 1.365 .10  -1.985 1.30 .10  -1.985 -1.30 .10"/>
+  </asset>
+  <worldbody>
+    <light name="key" pos="-3 -4 7" dir="3 4 -7" directional="true"
+           ambient=".34 .34 .34" diffuse=".49 .47 .43" specular=".19 .19 .18" castshadow="true"/>
+    <light name="fill" pos="4 3 4" dir="-4 -3 -4" directional="true"
+           ambient=".15 .15 .17" diffuse=".30 .33 .37" specular=".09 .10 .12" castshadow="false"/>
+    <geom name="studio_floor" type="plane" pos="0 0 -.13" size="12 12 .1" material="studio_floor"/>
+    <body name="workcell">
+      <geom name="shadow_base" type="box" pos="0 0 -.035" size="1.91 1.29 .075" material="frame"/>
+      <geom name="worktop" type="mesh" mesh="beveled_deck" pos="0 0 .07" material="deck"/>
+      <geom name="front_inlay" type="box" pos="0 -1.37 .176" size="1.62 .009 .004" material="teal"/>
+      <geom name="bay_line" type="box" pos="0 .52 .174" size="1.65 .009 .002" material="porcelain"/>
+    </body>
+    <body name="linear_guide">
+      <geom name="guide_base" type="box" pos="-.08 0 .206" size="1.58 .33 .038" material="frame"/>
+      <geom name="front_rail" type="box" pos="-.08 -.239 .255" size="1.52 .031 .029" material="trim"/>
+      <geom name="back_rail" type="box" pos="-.08 .239 .255" size="1.52 .031 .029" material="trim"/>
+      <geom name="west_cap" type="box" pos="-1.60 0 .27" size=".057 .28 .06" material="teal"/>
+      <geom name="east_cap" type="box" pos="1.44 0 .27" size=".057 .28 .06" material="teal"/>
+      <geom name="datum_insert" type="box" pos=".52 -.292 .251" size=".069 .013 .007" material="porcelain"/>
+    </body>
+    <body name="carriage" pos="-1.01 0 .40">
+      <joint name="slide" type="slide" axis="1 0 0" springref="1.8" stiffness="17" damping="4"/>
+      <geom name="carriage_face" type="box" pos=".10 0 0" size=".18 .19 .14" mass="1.8" material="signal"/>
+      <geom name="carriage_chassis" type="box" pos="-.025 0 -.111" size=".253 .206 .025" mass="0" material="frame"/>
+      <geom name="sample_mass" type="cylinder" pos=".014 0 .154" size=".105 .058" mass="0" material="porcelain"/>
+      <geom name="sample_cap" type="cylinder" pos=".014 0 .221" size=".092 .01" mass="0" material="trim"/>
+      <geom name="face_inlay" type="box" pos=".246 -.191 .045" size=".007 .003 .039" mass="0" material="porcelain"/>
+      <geom name="sled_bolt_a" type="cylinder" pos="-.19 -.16 -.074" size=".029 .01" mass="0" material="trim"/>
+      <geom name="sled_bolt_b" type="cylinder" pos="-.19 .16 -.074" size=".029 .01" mass="0" material="trim"/>
+    </body>
+    <geom name="stop" type="box" pos=".86 0 .40" size=".10 .24 .16" material="violet"/>
+    <body name="stop_mount" pos="1.145 0 .35">
+      <geom name="stop_housing" type="box" size=".19 .27 .165" material="teal"/>
+      <geom name="stop_faceplate" type="box" pos=".193 0 0" size=".012 .225 .118" material="trim"/>
+      <geom name="stop_fastener_a" type="cylinder" pos=".065 -.17 .17" size=".029 .008" material="porcelain"/>
+      <geom name="stop_fastener_b" type="cylinder" pos=".065 .17 .17" size=".029 .008" material="porcelain"/>
+    </body>
+    <body name="sensor_arch" pos="-.86 .88 .17">
+      <geom name="sensor_base" type="box" pos="0 0 .033" size=".40 .206 .035" material="frame"/>
+      <geom name="sensor_upright" type="cylinder" pos="-.27 .026 .245" size=".054 .20" material="trim"/>
+      <geom name="sensor_arm" type="capsule" fromto="-.27 .026 .438 .21 .026 .438" size=".052" material="porcelain"/>
+      <geom name="sensor_head" type="cylinder" pos=".21 .026 .393" size=".079 .045" material="violet"/>
+      <geom name="sensor_lens" type="cylinder" pos=".21 .026 .338" size=".050 .014" material="teal"/>
+    </body>
+    <body name="sample_rack" pos=".74 .94 .17">
+      <geom name="sample_tray" type="box" pos="0 0 .044" size=".59 .24 .048" material="porcelain"/>
+      <geom name="sample_socket_a" type="cylinder" pos="-.30 0 .102" size=".093 .013" material="frame"/>
+      <geom name="sample_socket_b" type="cylinder" pos="0 0 .102" size=".093 .013" material="frame"/>
+      <geom name="sample_socket_c" type="cylinder" pos=".30 0 .102" size=".093 .013" material="frame"/>
+      <geom name="sample_a" type="cylinder" pos="-.30 0 .196" size=".075 .09" material="violet"/>
+      <geom name="sample_b" type="cylinder" pos="0 0 .219" size=".075 .115" material="teal"/>
+      <geom name="sample_c" type="cylinder" pos=".30 0 .18" size=".075 .075" material="signal"/>
+    </body>
+    <body name="control_console" pos="1.15 -.82 .17">
+      <geom name="console_base" type="box" pos="0 0 .053" size=".43 .23 .054" material="teal"/>
+      <geom name="console_display" type="box" pos=".135 0 .112" size=".168 .142 .012" material="frame"/>
+      <geom name="console_panel" type="box" pos=".135 0 .126" size=".139 .104 .006" material="violet"/>
+      <geom name="console_dial" type="cylinder" pos="-.222 .04 .129" size=".087 .032" material="porcelain"/>
+      <geom name="console_button" type="cylinder" pos="-.222 -.106 .123" size=".046 .024" material="signal"/>
+    </body>
+    <body name="tool_caddy" pos="-1.14 -.84 .17">
+      <geom name="tool_tray" type="box" pos="0 0 .027" size=".39 .216 .029" material="porcelain"/>
+      <geom name="probe_a" type="capsule" fromto="-.25 -.1 .076 .22 -.1 .076" size=".030" material="teal"/>
+      <geom name="probe_b" type="capsule" fromto="-.25 .018 .076 .14 .018 .076" size=".027" material="violet"/>
+      <geom name="probe_c" type="capsule" fromto="-.25 .114 .076 .20 .114 .076" size=".024" material="trim"/>
+    </body>
+  </worldbody>
+  <contact>
+    <pair name="brake_contact" geom1="carriage_face" geom2="stop" condim="1" solref="0.09 1"/>
+  </contact>
+</mujoco>

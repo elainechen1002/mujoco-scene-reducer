@@ -1,0 +1,38 @@
+<mujoco model="rail_stop">
+  <compiler angle="radian" />
+  <option timestep="0.001" integrator="Euler" solver="Newton" />
+  <statistic center="0 0 0.35" extent="4.6" />
+  <visual>
+    <global fovy="34" />
+    <quality shadowsize="3072" offsamples="8" />
+    <headlight active="0" />
+    <map shadowclip="1.2" shadowscale="0.65" />
+  </visual>
+  <default>
+    <geom contype="0" conaffinity="0" />
+  </default>
+  <asset>
+    <texture name="studio" type="2d" builtin="checker" width="128" height="128" rgb1="0.65 0.67 0.68" rgb2="0.60 0.63 0.64" />
+    <material name="studio_floor" texture="studio" texrepeat="12 12" reflectance="0" />
+    <material name="deck" rgba="0.56 0.65 0.62 1" specular="0.15" />
+    <material name="frame" rgba="0.24 0.30 0.36 1" specular="0.25" />
+    <material name="trim" rgba="0.68 0.72 0.76 1" specular="0.55" shininess="0.65" />
+    <material name="porcelain" rgba="0.91 0.90 0.82 1" specular="0.32" />
+    <material name="violet" rgba="0.39 0.38 0.60 1" specular="0.27" />
+    <material name="teal" rgba="0.17 0.43 0.45 1" specular="0.33" />
+    <material name="signal" rgba="0.85 0.48 0.18 1" specular="0.45" shininess="0.5" />
+    <mesh name="beveled_deck" vertex="-1.94 -1.4 -.10  1.94 -1.4 -.10  2.02 -1.32 -.10  2.02 1.32 -.10  1.94 1.4 -.10  -1.94 1.4 -.10  -2.02 1.32 -.10  -2.02 -1.32 -.10                   -1.94 -1.4 .065  1.94 -1.4 .065  2.02 -1.32 .065  2.02 1.32 .065  1.94 1.4 .065  -1.94 1.4 .065  -2.02 1.32 .065  -2.02 -1.32 .065                   -1.92 -1.365 .10  1.92 -1.365 .10  1.985 -1.30 .10  1.985 1.30 .10  1.92 1.365 .10  -1.92 1.365 .10  -1.985 1.30 .10  -1.985 -1.30 .10" />
+  </asset>
+  <worldbody>
+    <light name="key" pos="-3 -4 7" dir="3 4 -7" directional="true" ambient=".34 .34 .34" diffuse=".49 .47 .43" specular=".19 .19 .18" castshadow="true" />
+    <light name="fill" pos="4 3 4" dir="-4 -3 -4" directional="true" ambient=".15 .15 .17" diffuse=".30 .33 .37" specular=".09 .10 .12" castshadow="false" />
+    <body name="carriage" pos="-1.01 0 .40">
+      <joint name="slide" type="slide" axis="1 0 0" springref="1.8" stiffness="17" damping="4" />
+      <geom name="carriage_face" type="box" pos=".10 0 0" size=".18 .19 .14" mass="1.8" material="signal" />
+    </body>
+    <geom name="stop" type="box" pos=".86 0 .40" size=".10 .24 .16" material="violet" />
+  </worldbody>
+  <contact>
+    <pair name="brake_contact" geom1="carriage_face" geom2="stop" condim="1" solref="0.09 1" />
+  </contact>
+</mujoco>
