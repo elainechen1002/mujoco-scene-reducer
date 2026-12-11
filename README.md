@@ -35,7 +35,11 @@ MuJoCo 3.1.6 ran all three scenes for 1,000 steps at 1 ms from the same carriage
 | Reduced | 2 | 0.570 s | 0.579 s | 108.725 mm |
 | Control | 2 | 0.570 s | — | 5.474 mm |
 
-The replay uses a moving workcell camera and synchronized close-ups of the reduced scene and control. Its miniature staging and multi-view composition were inspired by [Skild’s Steel teaser](https://www.skild.ai/blogs/steel).
+The replay uses a moving workcell camera, continuous slow motion around impact, and synchronized close-ups of the reduced scene and control. Its miniature staging and multi-view composition were inspired by [Skild’s Steel teaser](https://www.skild.ai/blogs/steel).
+
+The original and reduced scenes both had active MuJoCo contacts at all 431 overlapping samples, starting at 0.570 s. At peak overlap, the box faces were 108.725 mm past one another along X and MuJoCo 3.1.6 reported a 54.363 mm contact depth for this pair. The reducer and replay use the measured separation between the box faces. [MuJoCo 3.1.6 box collider](https://github.com/google-deepmind/mujoco/blob/3.1.6/src/engine/engine_collision_box.c#L879-L907)
+
+Run the contact and geometry regression check from the project directory with `.venv/bin/python -m unittest discover -s tests`.
 
 ## Shelf drop with a surface-gap check
 

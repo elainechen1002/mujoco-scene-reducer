@@ -66,7 +66,7 @@ def draw_chart(draw, step, check, runs, normal, small, mono):
     dt = runs[0].model.opt.timestep
     peak = max(check.max_penetration * 2, -runs[0].gap.min()) * 1.08
     cutoff = bottom_y - (bottom_y - top_y) * check.max_penetration / peak
-    draw.text((32, 829), "Stop penetration", fill=INK, font=normal, anchor="lm")
+    draw.text((32, 829), "Face overlap", fill=INK, font=normal, anchor="lm")
     draw.text((32, 866), f"{step * dt:.3f} s", fill=INK, font=mono, anchor="lm")
     draw.text((32, 903), "Original / reduced", fill=AMBER, font=small, anchor="lm")
     draw.text((202, 903), "Control", fill=TEAL, font=small, anchor="lm")
@@ -91,6 +91,16 @@ def draw_chart(draw, step, check, runs, normal, small, mono):
         draw.ellipse((x - 4, y - 4, x + 4, y + 4), fill=color)
 
 
+def playback_steps(steps: int, timestep: float, impact: int) -> np.ndarray:
+    sim_steps = np.arange(steps + 1)
+    # Spread the impact across more video frames with a continuous change in speed.
+    seconds_from_impact = (sim_steps - impact) * timestep
+    slowdown = 5 + 12 * np.exp(-0.5 * (seconds_from_impact / 0.075) ** 2)
+    video_times = np.r_[0, np.cumsum((slowdown[:-1] + slowdown[1:]) * (timestep / 2))]
+    frame_times = np.linspace(0, video_times[-1], round(video_times[-1] * FPS) + 1)
+    return np.rint(np.interp(frame_times, video_times, sim_steps)).astype(int)
+
+
 def render(original: Path, reduced: Path, control: Path, check: BoxGapCheck, output: Path, ffmpeg: str) -> None:
     runs = [record(path, check) for path in (original, reduced, control)]
     if not np.allclose(runs[0].gap, runs[1].gap, rtol=0, atol=1e-12):
@@ -98,8 +108,6 @@ def render(original: Path, reduced: Path, control: Path, check: BoxGapCheck, out
     if runs[2].gap.min() < check.below:
         raise ValueError("The control exceeded the penetration limit")
     first_overlap = int(np.flatnonzero(runs[0].gap < 0)[0])
-    first_failure = int(np.flatnonzero(runs[0].gap < check.below)[0])
-    peak_step = int(np.argmin(runs[0].gap))
 
     title = font("Avenir Next.ttc", 42, 2)
     normal = font("Avenir Next.ttc", 24, 2)
@@ -112,9 +120,8 @@ def render(original: Path, reduced: Path, control: Path, check: BoxGapCheck, out
 
     hero, detail = mujoco.MjvCamera(), mujoco.MjvCamera()
     detail.azimuth, detail.elevation = 102, -31
-    steps = set(np.rint(np.linspace(0, check.steps, 211)).astype(int))
-    steps.update((first_overlap, first_failure, peak_step))
-    pauses = {0: 12, first_overlap: 12, first_failure: 19, peak_step: 19, check.steps: 27}
+    steps = playback_steps(check.steps, runs[0].model.opt.timestep, first_overlap)
+    end_holds = {0: 12, check.steps: 27}
 
     with TemporaryDirectory(dir=output.parent) as directory, ExitStack() as stack:
         staged = Path(directory) / "rail-stop.mp4"
@@ -134,7 +141,7 @@ def render(original: Path, reduced: Path, control: Path, check: BoxGapCheck, out
             ],
             stdin=subprocess.PIPE,
         ))
-        for step in sorted(steps):
+        for step in steps:
             frame = base.copy()
             progress = step / check.steps
             pullback = progress * progress * (3 - 2 * progress)
@@ -142,7 +149,8 @@ def render(original: Path, reduced: Path, control: Path, check: BoxGapCheck, out
             hero.azimuth = 122 - pullback * 22
             hero.elevation = -31 - pullback * 13
             hero.lookat[:] = (-0.30 + pullback * 0.31, 0.05, 0.26)
-            approach = min(progress / 0.57, 1)
+            approach = min(step / first_overlap, 1)
+            approach = approach * approach * (3 - 2 * approach)
             detail.distance = 3.16 - approach * 0.82
             detail.lookat[:] = (0.04 + 0.50 * approach, 0, 0.4)
             for panel, renderer, playback, run, camera in zip(
@@ -167,7 +175,7 @@ def render(original: Path, reduced: Path, control: Path, check: BoxGapCheck, out
             draw_chart(draw, step, check, runs, normal, small, mono)
 
             pixels = frame.tobytes()
-            for _ in range(1 + pauses.get(step, 0)):
+            for _ in range(1 + end_holds.get(step, 0)):
                 encoder.stdin.write(pixels)
         encoder.stdin.close()
         if encoder.wait() != 0:
