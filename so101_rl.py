@@ -13,7 +13,6 @@ import mujoco
 import numpy as np
 
 from interference_monitor import InterferenceMonitor, Overlap, geom_label
-from interference_outline import draw_highlights
 
 
 OBSTACLE_BODY = "reach_fixture"
@@ -424,71 +423,20 @@ def replay(args):
     if args.headless:
         return
 
-    from queue import Empty, SimpleQueue
-    from time import monotonic, sleep
+    from replay_viewer import play_recording
 
-    import glfw
-    from mujoco import viewer
-
-    keys = SimpleQueue()
     labels = " + ".join(probe.names)
-    frame = 0 if args.loop else peak
-    playing = args.loop
-    cursor = 0
-    started = monotonic()
-    with viewer.launch_passive(model, data, key_callback=keys.put, show_left_ui=False, show_right_ui=False) as live:
-        with live.lock():
-            camera = case.get("camera", SO101Reach.camera)
-            live.cam.lookat[:] = camera["lookat"]
-            live.cam.distance = camera["distance"]
-            live.cam.azimuth = camera["azimuth"]
-            live.cam.elevation = camera["elevation"]
-            live.opt.sitegroup[:] = 0
-            live.user_scn.flags[mujoco.mjtRndFlag.mjRND_SHADOW] = 0
-        while live.is_running():
-            now = monotonic()
-            while True:
-                try:
-                    key = keys.get_nowait()
-                except Empty:
-                    break
-                if key == glfw.KEY_R:
-                    frame = cursor = 0
-                    started, playing = now, True
-                elif key == glfw.KEY_SPACE:
-                    if playing:
-                        cursor = frame
-                    elif cursor == len(states) - 1:
-                        cursor = 0
-                    started, playing = now, not playing
-                elif key == glfw.KEY_P:
-                    frame = cursor = peak
-                    playing = False
-            if playing:
-                elapsed_steps = int((now - started) * .25 / model.opt.timestep)
-                frame = min(cursor + elapsed_steps, len(states) - 1)
-                if frame == len(states) - 1:
-                    if args.loop:
-                        cursor, started = 0, now
-                    else:
-                        playing, cursor = False, frame
 
-            sample = probe.samples[frame]
-            depth = sample.reference
-            hits = [Overlap(probe.pair, depth, "Pair reference")] if depth > probe.limit else []
-            with live.lock():
-                mujoco.mj_setState(model, data, states[frame], STATE)
-                mujoco.mj_forward(model, data)
-                draw_highlights(live.user_scn, model, data, hits)
-            live.set_texts([
-                (mujoco.mjtFontScale.mjFONTSCALE_150, mujoco.mjtGridPos.mjGRID_TOPLEFT,
-                 f"{case.get('arm', SO101Reach.name)}\n{'Overlap' if hits else 'Clear'}  {sample.time:.3f} s",
-                 f"\n{max(0., depth) * 1000:.2f} mm"),
-                (mujoco.mjtFontScale.mjFONTSCALE_100, mujoco.mjtGridPos.mjGRID_BOTTOMLEFT,
-                 f"{labels}\nSpace play/pause   R restart   P peak", ""),
-            ])
-            live.sync()
-            sleep(max(0., 1 / 60 - (monotonic() - now)))
+    def describe(frame):
+        sample = probe.samples[frame]
+        depth = sample.reference
+        hits = [Overlap(probe.pair, depth, "Pair reference")] if depth > probe.limit else []
+        title = f"{case.get('arm', SO101Reach.name)}\n{'Overlap' if hits else 'Clear'}  {sample.time:.3f} s"
+        return hits, title, f"\n{max(0., depth) * 1000:.2f} mm", labels
+
+    play_recording(
+        model, data, states, describe, focus=peak, camera=case.get("camera", SO101Reach.camera), loop=args.loop,
+    )
 
 
 def main():

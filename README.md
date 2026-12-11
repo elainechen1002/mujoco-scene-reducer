@@ -1,6 +1,6 @@
 # SceneSieve
 
-Reduce a MuJoCo scene to the geometry that reproduces a failure. Run a single check from the terminal, highlight interference in the native viewer, or search for contacts on several simulated arms in parallel. Physics runs on CPU.
+Evaluate MuJoCo policies on repeatable scenes and replay their failures. SceneSieve measures unexpected contacts, highlights them in the native viewer, and reduces supported failures to smaller scenes. Physics runs on CPU.
 
 ```sh
 python3.12 -m venv .venv
@@ -20,6 +20,38 @@ python3.12 -m venv .venv
 | Viewers | Draw coral outlines in the native MuJoCo viewport or the Studio WebViewer. `scan` reports peak depth by pair without opening a window. |
 | Arm search | Train one tabular policy per robot in separate CPU processes. Replay the two saved trajectories in separate native windows. |
 | Contact regression | Reuse learned test reaches to compare contact settings. Reject changes that lose ordinary placements and score against measurements when supplied. |
+| Policy evaluation | Score task completion and unexpected contacts on shared seeded MuJoCo scenes. Save failures with the scene and controls for verified replay. |
+
+## Policy evaluation
+
+Compare two checkpoints on the same task, or supply a Python adapter for your own policy. SceneSieve reports task completion, success within the contact limit, and unexpected contact pairs. The evaluation interface follows the task and policy split used by [RoboCurve's Inspect Robots](https://github.com/robocurve/inspect-robots#python-api).
+
+Use MuJoCo 3.3.7 from `requirements-viewer.txt`. The built-in SO-101 task uses the local placement project and its saved checkpoints. It holds the target, pickup perturbation, and occupied squares fixed across policies.
+
+```sh
+arm_project="$HOME/so101-leap-simulation"
+run_dir=$(mktemp -d)
+.venv-viewer/bin/python policy_eval.py so101 "$run_dir/so101" \
+  --policy scripted=demonstration \
+  --policy "trained=$arm_project/placement-policy.json" \
+  --policy "user-trained=$arm_project/placement-user-policy.json"
+```
+
+The task allows gripper–block and normal support contacts. With seed 20261211, the scripted baseline completed 11/27 placements, the trained checkpoint completed 25/27, and the user-trained checkpoint completed 27/27. SceneSieve observed no unexpected contact above 2 mm on those scenes.
+
+### Bring a model and a task
+
+```sh
+.venv-viewer/bin/python policy_eval.py run "$run_dir/custom" --task examples.slide_eval:task \
+  --policy direct=examples.slide_eval:direct --policy detour=examples.slide_eval:detour --episodes 5
+.venv-viewer/bin/mjpython policy_eval.py replay "$run_dir/custom/episodes/direct/000/case.json"
+```
+
+A task factory builds a `Task` with its `MjModel`, seeded reset, horizon, success check, and expected collision pairs. A policy factory receives the model and returns a callable. Each tick passes the instruction, joint state, and time to the policy. The adapter returns one actuator command per actuator. Supply additional observations such as camera images with `Task.observe` and handle checkpoint loading and preprocessing in the policy adapter.
+
+Each run writes `report.md` and `report.json`. Failed episodes include the compiled scene, initial integration state, actions, and contact timestamps. Replay steps a fresh `MjData` and checks the recorded physics and contacts. Add `--headless` for a terminal check or `--grader examples.slide_eval:grader` to recompute task success from the replayed final state. Keep the run directory together when sharing its episodes.
+
+For a simulator loop you already own, instantiate `EpisodeRecorder(model, data)` from `mujoco_episode` after reset. Call `recorder.step()` to step and capture, or `recorder.observe_step()` after each existing `mj_step`. Save with `recorder.save(output, task_success=success)`. For a controller that changes user inputs during a step, capture them beforehand and pass them to `observe_step(inputs=...)`.
 
 ## Parallel arm search
 
