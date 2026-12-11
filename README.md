@@ -19,6 +19,7 @@ python3.12 -m venv .venv
 | Interference | Measure overlap intervals for aligned boxes and MuJoCo contact depth for other rigid shapes. `--pair` explicitly watches named geoms even if contact response is disabled. `--body-pair` selects collision geoms on two bodies. |
 | Viewers | Draw coral outlines in the native MuJoCo viewport or the Studio WebViewer. `scan` reports peak depth by pair without opening a window. |
 | Arm search | Train one tabular policy per robot in separate CPU processes. Replay the two saved trajectories in separate native windows. |
+| Contact regression | Reuse learned test reaches to compare contact settings. Reject changes that lose ordinary placements and score against measurements when supplied. |
 
 ## Parallel arm search
 
@@ -53,6 +54,47 @@ The action table chooses −0.12, 0, or +0.12 rad of base rotation at three poin
 `parallel.json` records process IDs and wall-clock overlap. Per-arm `summary.json` holds controls and scores. `attempts.jsonl` lists actions, confirmed intervals, and SceneSieve timestamps. Keep `case.json` and `scene.mjb` together for replay.
 
 The original single-arm command remains available as `python so101_rl.py train OUTPUT` with MuJoCo 3.3.7.
+
+## Contact regression
+
+```sh
+.venv-viewer/bin/python contact_regression.py "$run_dir/run" "$run_dir/contacts.json" \
+  --arm-project ./so101-leap-simulation
+```
+
+For each arm, the tool runs the saved control stream at up to four obstacle placements that the learned policy reached during testing with that same action sequence. It verifies the logged baseline peaks before comparing settings. The report gives overlap, normal force and impulse, time above a force threshold, and tool-tip motion error against the baseline. It also reruns the trained SO-101 placement policy across all nine board squares. Losing any successful baseline placement rejects the setting.
+
+| Setting | Worst SO-101 overlap | Worst xArm 7 overlap | Peak xArm 7 force | SO-101 placements |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline | 2.52 mm | 3.66 mm | 59.2 N | 9/9 |
+| Half timestep | 2.26 mm | 3.45 mm | 58.9 N | 8/9, rejected |
+| 24 ms obstacle time constant | 1.86 mm | 2.71 mm | 65.8 N | 9/9 |
+| 16 ms obstacle time constant | 1.24 mm | 1.82 mm | 81.8 N | 9/9 |
+
+These are simulator measurements, with a 1 N contact threshold. For hardware calibration, add `--reference measurements.json` and use the same reach, obstacle placement, tool frame, and force threshold as the physical recording. The file can supply tool positions, contact duration, peak normal force, or any combination. Tolerances scale the errors before ranking. Fit cases rank the settings that preserve the placement task. Validation cases report separate errors.
+
+An example reference file with illustrative measurements in SI units:
+
+```json
+{
+  "source": "instrumented fixture run 1",
+  "tolerances": {
+    "motion_rmse_m": 0.002,
+    "contact_duration_s": 0.01,
+    "peak_normal_force_n": 5
+  },
+  "cases": {
+    "so101/43": {
+      "split": "fit",
+      "tip_xyz_m": [[0.00, 0.208, -0.110, 0.148], [0.02, 0.208, -0.110, 0.148]],
+      "contact_duration_s": 0.14
+    },
+    "xarm7/77": {"split": "validation", "peak_normal_force_n": 55.0}
+  }
+}
+```
+
+Use `--contact-ms 24 20 16` to test a different grid. The command writes a report and leaves the simulated model files available as the baseline.
 
 ## Inspect another scene
 
