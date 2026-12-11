@@ -2,6 +2,28 @@
 
 This CPU-only Python CLI shrinks a self-contained MJCF scene while preserving a measured failure. It is ready to run on the Apple M5 in the project’s `.venv`.
 
+## Interference island for MuJoCo Studio
+
+The Studio add-on shows **Interference detected** at the upper-right of the simulation. Click **Inspect overlap** to see the geom names, overlap depth, and an isolated wireframe of the two collision shapes in their captured positions. You can still inspect the alert after the shapes separate.
+
+```sh
+python3.12 -m venv .venv-studio
+.venv-studio/bin/python -m pip install -r requirements-studio.txt
+.venv-studio/bin/python scene_reduce.py island scenes/rail-original.xml
+```
+
+The last command opens the local Studio web viewer. Press Play to run the rail scene. Use any MJCF path and set `--limit-mm` to choose the alert threshold. It defaults to 10 mm. For a specific pair whose collision response is disabled, opt it into the geometric scan with `--pair`.
+
+```sh
+.venv-studio/bin/python scene_reduce.py island scenes/gauge-hit.xml --pair coupon gauge --limit-mm 20
+```
+
+The monitor measures overlap directly for world-aligned boxes and uses MuJoCo’s reported depth for other contacts. The automatic box scan looks at collision-enabled and explicitly declared pairs. It measures the smallest overlap across the three world axes, while the reducer’s individual box check measures the axis you select. The wireframe shows the captured collision geometry, with bounds for shapes such as height fields.
+
+To load the add-on into an existing Studio launch, add `--plugins=/path/to/interference_island.py` to the Studio viewer command. In a Python Studio launch, include `InterferenceDetector()` and `InterferenceIsland()` in your `plugins` list. The two components use Studio’s simulation and viewer hooks. [MuJoCo Studio plugin API](https://mujoco.readthedocs.io/en/stable/studio/python_plugins.html)
+
+RL on the M5 can search for actions or initial positions that produce difficult contacts. The geometry and contact readings provide measurable outcomes for that search and for replaying any cases it finds.
+
 ## See the check live
 
 Run this from the project directory on macOS. The live window updates the gap or overlap at each simulation step and retains the verdict at the end of the run.

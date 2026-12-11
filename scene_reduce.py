@@ -18,6 +18,8 @@ try:
 except ModuleNotFoundError as error:
     raise SystemExit("Install MuJoCo with python -m pip install -r requirements.txt") from error
 
+from interference_monitor import box_bounds
+
 
 class SceneError(Exception):
     pass
@@ -93,7 +95,7 @@ def read_scene(path: Path) -> ET.Element:
 
 
 def box_gap_reader(model: mujoco.MjModel, check: BoxGapCheck) -> Callable[[mujoco.MjData], float]:
-    ids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, name) for name in (check.box, check.other)]
+    ids = np.array([mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, name) for name in (check.box, check.other)])
     if min(ids) < 0 or ids[0] == ids[1]:
         raise SceneError("Choose two distinct named geoms for the box gap check.")
     if any(model.geom_type[index] != mujoco.mjtGeom.mjGEOM_BOX for index in ids):
@@ -101,7 +103,7 @@ def box_gap_reader(model: mujoco.MjModel, check: BoxGapCheck) -> Callable[[mujoc
     box, other = ids
     axis = "xyz".index(check.axis[1])
     direction = 1 if check.axis[0] == "+" else -1
-    half_sizes = model.geom_size[ids, :, None]
+    half_sizes = model.geom_size[ids]
     initial = mujoco.MjData(model)
     mujoco.mj_kinematics(model, initial)
     start_offset = initial.geom_xpos[box, axis] - initial.geom_xpos[other, axis]
@@ -109,13 +111,9 @@ def box_gap_reader(model: mujoco.MjModel, check: BoxGapCheck) -> Callable[[mujoc
         raise SceneError("The box starts on the opposite side from the specified gap axis.")
 
     def read_gap(data: mujoco.MjData) -> float:
-        rotations = np.abs(data.geom_xmat[ids].reshape(2, 3, 3))
-        alignment = np.rint(rotations)
-        if np.any(np.abs(rotations - alignment) > 1e-9):
+        lows, highs, aligned = box_bounds(data, ids, half_sizes)
+        if not aligned.all():
             raise SceneError("The box gap check requires world-aligned faces.")
-        half_extents = (alignment @ half_sizes).reshape(2, 3)
-        positions = data.geom_xpos[ids]
-        lows, highs = positions - half_extents, positions + half_extents
         gaps = lows.max(axis=0) - highs.min(axis=0)
         if gaps.max() >= -1e-12:
             return float(np.linalg.norm(np.maximum(gaps, 0)))
@@ -333,6 +331,22 @@ def run_rail_demo(output_dir: Path, video: bool, ffmpeg: str, verbose: bool) -> 
         render(original, reduced, control, check, output_dir / "rail-stop.mp4", ffmpeg)
 
 
+def run_island(scene: Path, limit_mm: float, pairs: list[list[str]]) -> None:
+    try:
+        from mujoco.studio import app, launch_passive, viewer_protocol
+    except ImportError as error:
+        raise SceneError("Install MuJoCo Studio in a separate environment with requirements-studio.txt.") from error
+
+    from interference_island import InterferenceDetector, InterferenceIsland
+
+    config = viewer_protocol.ViewerConfig(gfx="web", private=True, open_browser=True)
+    launch_passive.run(
+        config,
+        model_path=str(scene.resolve(strict=True)),
+        plugins=[app.App(), *app.SIM_PLUGINS, InterferenceDetector(limit_mm / 1000, pairs), InterferenceIsland()],
+    )
+
+
 def translate_geometry(
     model: mujoco.MjModel, data: mujoco.MjData, geom_id: int, world_delta: np.ndarray,
 ) -> None:
@@ -499,8 +513,26 @@ def main() -> int:
     demo_parser.add_argument("--video", action="store_true", help="render an MP4 of the original, reduced, and control runs")
     demo_parser.add_argument("--ffmpeg", default="ffmpeg", help="path to FFmpeg for video")
     demo_parser.add_argument("--verbose", action="store_true", help="show each attempted deletion")
+    island_parser = commands.add_parser("island", help="open MuJoCo Studio with interference alerts")
+    island_parser.add_argument("scene", type=Path, help="MJCF scene to open")
+    island_parser.add_argument("--limit-mm", type=float, default=10.0, help="alert depth in mm (default: 10)")
+    island_parser.add_argument(
+        "--pair", action="append", nargs=2, default=[], metavar=("GEOM", "GEOM"),
+        help="also monitor this pair of box geoms even if its collision response is disabled",
+    )
 
     args = parser.parse_args()
+    if args.command == "island":
+        if not math.isfinite(args.limit_mm) or args.limit_mm < 0:
+            parser.error("--limit-mm must be finite and nonnegative")
+        try:
+            run_island(args.scene, args.limit_mm, args.pair)
+        except KeyboardInterrupt:
+            pass
+        except (SceneError, OSError, RuntimeError, ValueError) as error:
+            print(f"Error: {error}", file=sys.stderr)
+            return 2
+        return 0
     if args.command == "demo":
         try:
             run_rail_demo(args.output_dir, args.video, args.ffmpeg, args.verbose)
